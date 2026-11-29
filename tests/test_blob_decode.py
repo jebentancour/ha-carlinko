@@ -56,6 +56,18 @@ class BlobDecode(unittest.TestCase):
     def test_short_blob_returns_empty(self):
         self.assertEqual(blob.decode_blob("7700"), {})
 
+    def test_72_byte_blob_decodes_without_tail(self):
+        d = blob.decode_blob(STATUS[:144])
+        self.assertEqual(d["battery_pct"], 80)
+        self.assertEqual(d["range_km"], 300)
+        self.assertNotIn("sunshade_open", d)
+        self.assertNotIn("rear_window_defog", d)
+
+    def test_longer_blob_decodes_tail(self):
+        d = blob.decode_blob(STATUS + "0101" + "00" * 8)
+        self.assertTrue(d["sunshade_open"])
+        self.assertTrue(d["rear_window_defog"])
+
     def test_tpms_scale_applies(self):
         cfg = capabilities.parse_vehicle_control_config({"appKpaFormula": "data * 2.0"})
         scaled = blob.decode_blob(STATUS, cfg)

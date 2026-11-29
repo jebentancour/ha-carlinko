@@ -80,7 +80,9 @@ class StatusShape(unittest.TestCase):
     def test_real_blob_lengths_accepted(self):
         self.assertTrue(ble.is_status_body(STATUS_BYTES))
         self.assertEqual(len(STATUS_BYTES), 73)
+        self.assertTrue(ble.is_status_body(b"\x77\x00" + bytes(70)))  # 72-byte Chery Q EV blob
         self.assertTrue(ble.is_status_body(b"\x77\x00" + bytes(77)))  # 79-byte tail variant
+        self.assertTrue(ble.is_status_body(b"\x77\x00" + bytes(80)))  # longer, unknown tail
 
     def test_log_frame_rejected(self):
         # 77 02 <ascii> debug log — right first byte, wrong second byte.
@@ -88,7 +90,7 @@ class StatusShape(unittest.TestCase):
 
     def test_short_and_wrong_length_rejected(self):
         self.assertFalse(ble.is_status_body(b"\x77\x00" + bytes(25)))  # ~27-byte partial
-        self.assertFalse(ble.is_status_body(b"\x77\x00" + bytes(70)))  # 72 bytes, one short
+        self.assertFalse(ble.is_status_body(b"\x77\x00" + bytes(69)))  # 71 bytes, one short
 
     def test_crc_gate(self):
         self.assertTrue(ble.is_status_blob(STATUS_BYTES, True))

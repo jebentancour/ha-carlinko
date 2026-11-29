@@ -33,8 +33,8 @@ AES_KEY = bytes.fromhex("A0F47CB6677BE6A3")
 
 STATUS_START_MARKER = 0x77
 STATUS_SECOND_BYTE = 0x00
-# A full status blob is exactly 73 bytes, or 79 with the sunshade/rear-defog tail.
-STATE_BLOB_LENGTHS = (73, 79)
+# A full status blob is at least 72 bytes; longer variants append fields (e.g. the sunshade/rear-defog tail).
+STATE_BLOB_MIN_LEN = 72
 # Reply lengths (opcode byte included) for the non-status exchanges.
 CONTROL_REPLY_LEN = 4  # 74 CMD SS code
 ENROL_REPLY_LEN = 3  # 78 01 code
@@ -45,14 +45,14 @@ QUERY_REPLY_MIN_LEN = 2  # 23/24 <...>: opcode plus at least one byte
 
 
 def is_status_body(body: bytes) -> bool:
-    """Structural check for a status blob: starts with ``77 00`` and is a full-length frame.
+    """Structural check for a status blob: starts with ``77 00`` and is at least full length.
 
     Shared by BLE (:func:`is_status_blob`, which also demands a good CRC) and the cloud path, which
     carries the same body without the 55AA/CRC wrapper. Log frames start with ``77 02``; requiring
-    both marker bytes keeps them out of telemetry, and the exact length rejects short/partial frames.
+    both marker bytes keeps them out of telemetry, and the minimum length rejects short/partial frames.
     """
     return (
-        len(body) in STATE_BLOB_LENGTHS
+        len(body) >= STATE_BLOB_MIN_LEN
         and body[0] == STATUS_START_MARKER
         and body[1] == STATUS_SECOND_BYTE
     )
