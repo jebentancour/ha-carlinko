@@ -45,6 +45,7 @@ class ControlCapabilities:
     sunroof_tilt: bool = False
     liftgate: bool = False
     find: bool = False
+    engine: bool = False
     charging: bool = False
     ac_switch: bool = False
     ac_set_temperature: bool = False
@@ -73,7 +74,6 @@ class VehicleControlConfig:
     tire_pressure_invalid: frozenset[int] = DEFAULT_TIRE_INVALID
     tire_temp_invalid: frozenset[int] = DEFAULT_TIRE_INVALID
     charging_remaining_invalid: frozenset[int] = DEFAULT_CHARGING_REMAINING_INVALID
-    has_engine: bool = False
     has_fuel_consumption: bool = False
     has_power_consumption: bool = False
     ac_temp_min: float | None = None
@@ -116,7 +116,6 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
 
     has_fuel_consumption = bool(cfg.get("fuelConsumption"))
     has_power_consumption = bool(cfg.get("powerConsumption"))
-    has_engine = bool(cfg.get("Engine"))
 
     ac = cfg.get("A/C") or {}
     capabilities = ControlCapabilities(
@@ -128,6 +127,7 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
         sunroof_tilt=bool(cfg.get("SunroofTilting")),
         liftgate=bool(cfg.get("PowerLiftgate")),
         find=bool(cfg.get("Search")),
+        engine=bool(cfg.get("Engine")),
         charging=bool(cfg.get("ChargingManagement")),
         ac_switch=bool(ac.get("Switch")),
         ac_set_temperature=bool(ac.get("SetTemperature")),
@@ -153,7 +153,6 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
         tire_pressure_invalid=tire_pressure_invalid,
         tire_temp_invalid=tire_temp_invalid,
         charging_remaining_invalid=charging_remaining_invalid,
-        has_engine=has_engine,
         has_fuel_consumption=has_fuel_consumption,
         has_power_consumption=has_power_consumption,
         ac_temp_min=ac.get("SetTemperatureMin"),

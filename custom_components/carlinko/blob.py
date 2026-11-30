@@ -162,7 +162,6 @@ def decode_control_config(control_config: VehicleControlConfig | None = None) ->
     cfg = control_config or VehicleControlConfig()
     d: dict[str, Any] = {
         "tpms_type": cfg.tpms_type,
-        "has_engine": cfg.has_engine,
         "has_fuel_consumption": cfg.has_fuel_consumption,
         "has_power_consumption": cfg.has_power_consumption,
         "ac_temp_min": cfg.ac_temp_min,

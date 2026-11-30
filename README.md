@@ -40,6 +40,7 @@ alongside the rest of your home.
   - Front and rear defroster
   - Windshield heating, steering wheel heating and air purifier
   - Find Vehicle (horn and lights) and Stop Charging
+  - Remote engine start / stop (on cars that offer it)
 - **Local Bluetooth (optional)** — when the car is in range of a Home Assistant Bluetooth
   adapter, commands and telemetry can go directly to the car over BLE: either alongside the
   cloud (Bluetooth in range, cloud when out of range) or Bluetooth-only for when the cloud

@@ -163,6 +163,7 @@
       "window_rear_right": { "name": "Ventana Trasera Derecha" }
     },
     "switch": {
+      "engine": { "name": "Motor" },
       "defrost_front": { "name": "Desempañador Delantero" },
       "defrost_rear": { "name": "Desempañador Trasero" },
       "windshield_heat": { "name": "Calefacción Parabrisas" },

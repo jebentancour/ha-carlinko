@@ -156,7 +156,8 @@ class Capabilities(unittest.TestCase):
         cfg = capabilities.parse_vehicle_control_config({"Lock": 1})
         flat = blob.decode_control_config(cfg)
         self.assertTrue(flat["control_lock"])
-        self.assertIn("has_engine", flat)
+        self.assertIn("has_fuel_consumption", flat)
+        self.assertFalse(flat["control_engine"])
 
 
 if __name__ == "__main__":

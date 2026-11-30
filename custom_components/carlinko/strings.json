@@ -163,6 +163,7 @@
       "window_rear_right": { "name": "Window Rear Right" }
     },
     "switch": {
+      "engine": { "name": "Engine" },
       "defrost_front": { "name": "Front Defroster" },
       "defrost_rear": { "name": "Rear Defroster" },
       "windshield_heat": { "name": "Windshield Heating" },

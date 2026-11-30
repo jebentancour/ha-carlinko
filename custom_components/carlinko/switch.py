@@ -18,6 +18,8 @@ from .const import (
     CMD_DEFOG_FRONT_ON,
     CMD_DEFOG_REAR_OFF,
     CMD_DEFOG_REAR_ON,
+    CMD_ENGINE_START,
+    CMD_ENGINE_STOP,
     CMD_STEERING_WHEEL_HEAT_OFF,
     CMD_STEERING_WHEEL_HEAT_ON,
     CMD_WINDSHIELD_HEAT_OFF,
@@ -41,6 +43,15 @@ class CarLinkoSwitchDescription(SwitchEntityDescription):
 
 
 SWITCHES: tuple[CarLinkoSwitchDescription, ...] = (
+    CarLinkoSwitchDescription(
+        key="engine",
+        translation_key="engine",
+        icon="mdi:engine",
+        capability="control_engine",
+        state_key="ignition_on",
+        cmd_on=CMD_ENGINE_START,
+        cmd_off=CMD_ENGINE_STOP,
+    ),
     CarLinkoSwitchDescription(
         key="defrost_front",
         translation_key="defrost_front",
