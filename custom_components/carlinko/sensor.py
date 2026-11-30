@@ -192,7 +192,7 @@ SENSORS: tuple[CarLinkoSensorDescription, ...] = (
         native_unit_of_measurement="rpm",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda d: d.get("engine_rpm"),
-        enabled_if=lambda d: bool(d.get("has_engine")),
+        enabled_if=lambda d: bool(d.get("has_fuel_consumption")),
     ),
     CarLinkoSensorDescription(
         key="fuel_l_100",
