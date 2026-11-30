@@ -65,6 +65,7 @@ class ControlCapabilities:
     ac_rear_vent: bool = False
     ac_steering_wheel_heater: bool = False
     ac_air_purification: bool = False
+    ac_high_low_gear: bool = False
     ac_front_windshield_heater: bool = False
     roof_sunshade: bool = False
     rear_window_defog: bool = False
@@ -159,6 +160,7 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
         ac_rear_vent=bool(ac.get("RearVent")),
         ac_steering_wheel_heater=bool(cfg.get("SteeringWheelHeater")),
         ac_air_purification=bool(ac.get("AirPurification")),
+        ac_high_low_gear=bool(ac.get("HighLowGear")),
         ac_front_windshield_heater=bool(cfg.get("FrontWindshieldHeater")),
         roof_sunshade=bool(cfg.get("sunroofSunshade")),
         rear_window_defog=bool(ac.get("rearWindowDefog")),

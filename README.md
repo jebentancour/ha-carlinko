@@ -35,7 +35,7 @@ alongside the rest of your home.
   - Sunroof open / close / tilt
   - Roof sunshade open / close
   - Windows open / close / vent
-  - A/C on / off, target temperature, Quick Heat and Quick Cool
+  - A/C on / off, target temperature, Quick Heat and Quick Cool, Low / High level (on cars that offer it)
   - Seat heating and ventilation (front and rear, off / low / medium / high)
   - Front and rear defroster
   - Windshield heating, steering wheel heating and air purifier

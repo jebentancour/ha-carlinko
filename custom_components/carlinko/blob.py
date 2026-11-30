@@ -27,6 +27,8 @@ SUNROOF_STATES: dict[int, str] = {0x00: "closed", 0x08: "open", 0x0B: "tilted"}
 
 WINDOW_STATES: dict[int, str] = {0b00: "closed", 0b01: "open", 0b10: "vent"}
 
+AC_LEVELS: dict[int, str] = {0: "low", 2: "high"}
+
 TYRE_STATES: dict[int, str] = {
     0: "normal",
     1: "insufficient",
@@ -145,6 +147,8 @@ def decode_blob(hexstr: str, control_config: VehicleControlConfig | None = None)
     d["windshield_heat"] = bool(b[64])
     d["steering_wheel_heat"] = bool(b[65])
     d["air_purifier"] = bool(b[66])
+    # Only meaningful while the A/C runs.
+    d["ac_level"] = AC_LEVELS.get(b[67]) if d["ac_on"] else None
     d["wltp_range_km"] = int.from_bytes(b[68:70], "big")
     d["range_km"] = int.from_bytes(b[70:72], "big")
     if len(b) > 73:

@@ -36,6 +36,7 @@ PLATFORMS = [
     Platform.BUTTON,
     Platform.LOCK,
     Platform.COVER,
+    Platform.SELECT,
     Platform.SWITCH,
     Platform.FAN,
     Platform.CLIMATE,

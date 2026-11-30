@@ -162,6 +162,9 @@
       "window_rear_left": { "name": "Ventana Trasera Izquierda" },
       "window_rear_right": { "name": "Ventana Trasera Derecha" }
     },
+    "select": {
+      "ac_level": { "name": "Nivel del A/C", "state": { "low": "Bajo", "high": "Alto" } }
+    },
     "switch": {
       "engine": { "name": "Motor" },
       "defrost_front": { "name": "Desempañador Delantero" },

@@ -162,6 +162,9 @@
       "window_rear_left": { "name": "Window Rear Left" },
       "window_rear_right": { "name": "Window Rear Right" }
     },
+    "select": {
+      "ac_level": { "name": "A/C Level", "state": { "low": "Low", "high": "High" } }
+    },
     "switch": {
       "engine": { "name": "Engine" },
       "defrost_front": { "name": "Front Defroster" },

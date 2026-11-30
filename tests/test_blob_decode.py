@@ -105,6 +105,25 @@ class TyreState(unittest.TestCase):
         self.assertEqual(blob.decode_control_config(cfg)["tpms_type"], capabilities.TPMS_INDIRECT)
 
 
+class AcLevel(unittest.TestCase):
+    def _blob(self, ac_on: int, level: int) -> str:
+        b = bytearray.fromhex(STATUS)
+        b[23], b[67] = ac_on, level
+        return b.hex()
+
+    def test_level_while_ac_on(self):
+        self.assertEqual(blob.decode_blob(self._blob(1, 0))["ac_level"], "low")
+        self.assertEqual(blob.decode_blob(self._blob(1, 2))["ac_level"], "high")
+
+    def test_no_level_while_ac_off_or_unknown(self):
+        self.assertIsNone(blob.decode_blob(self._blob(0, 2))["ac_level"])
+        self.assertIsNone(blob.decode_blob(self._blob(1, 5))["ac_level"])
+
+    def test_capability_flag(self):
+        cfg = capabilities.parse_vehicle_control_config({"A/C": {"HighLowGear": True}})
+        self.assertTrue(blob.decode_control_config(cfg)["control_ac_high_low_gear"])
+
+
 class Plausibility(unittest.TestCase):
     def test_real_blob_is_plausible(self):
         self.assertTrue(blob.is_plausible(blob.decode_blob(STATUS)))

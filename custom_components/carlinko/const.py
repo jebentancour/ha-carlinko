@@ -68,6 +68,7 @@ CMD_STEERING_WHEEL_HEAT_ON = "742401"
 CMD_STEERING_WHEEL_HEAT_OFF = "742400"
 CMD_AIR_PURIFIER_ON = "742501"
 CMD_AIR_PURIFIER_OFF = "742500"
+CMD_AC_LEVEL: dict[str, str] = {"low": "742600", "high": "742602"}
 
 # Seat opcodes keyed by SEAT_LEVELS' values in blob.py. Left = driver, right = assistant.
 CMD_SEAT_HEAT_LEFT: dict[str, str] = {"off": "741500", "low": "741501", "medium": "741502", "high": "741503"}
