@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from .capabilities import VehicleControlConfig
+from .capabilities import TPMS_INDIRECT, VehicleControlConfig
 
 CHARGING_CONNECTOR_STATES: dict[int, str] = {0: "disconnected", 1: "ac_slow", 16: "dc_fast"}
 
@@ -26,6 +26,17 @@ SEAT_LEVELS: dict[int, str] = {0: "off", 1: "low", 2: "medium", 3: "high"}
 SUNROOF_STATES: dict[int, str] = {0x00: "closed", 0x08: "open", 0x0B: "tilted"}
 
 WINDOW_STATES: dict[int, str] = {0b00: "closed", 0b01: "open", 0b10: "vent"}
+
+TYRE_STATES: dict[int, str] = {
+    0: "normal",
+    1: "insufficient",
+    2: "incompatible",
+    3: "normal",
+    4: "under_inflated",
+    5: "normal",
+    6: "normal",
+    7: "normal",
+}
 
 
 # Sanity bounds used to reject a corrupt / misaligned telemetry frame before it reaches the
@@ -140,6 +151,8 @@ def decode_blob(hexstr: str, control_config: VehicleControlConfig | None = None)
         d["sunshade_open"] = bool(b[73])
     if len(b) > 74:
         d["rear_window_defog"] = bool(b[74])
+    if len(b) >= 79 and cfg.tpms_type == TPMS_INDIRECT:
+        d["tyre_state"] = [TYRE_STATES.get(x) for x in b[75:79]]
 
     return d
 
@@ -148,6 +161,7 @@ def decode_control_config(control_config: VehicleControlConfig | None = None) ->
     """Flatten vehicleControlConfig (per-model constants + capability flags) into entity data."""
     cfg = control_config or VehicleControlConfig()
     d: dict[str, Any] = {
+        "tpms_type": cfg.tpms_type,
         "has_engine": cfg.has_engine,
         "has_fuel_consumption": cfg.has_fuel_consumption,
         "has_power_consumption": cfg.has_power_consumption,

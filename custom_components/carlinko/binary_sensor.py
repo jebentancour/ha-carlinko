@@ -17,6 +17,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .capabilities import TPMS_INDIRECT
 from .const import (
     CONF_DEVICE_SN,
     CONF_TRANSPORT_MODE,
@@ -29,6 +30,14 @@ from .const import (
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
+
+
+def _tyre_warning(states: list[str | None] | None) -> bool | None:
+    """On if any wheel reports a state other than normal."""
+    known = [s for s in states or () if s is not None]
+    if not known:
+        return None
+    return any(s != "normal" for s in known)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -80,6 +89,14 @@ BINARY_SENSORS: tuple[CarLinkoBinarySensorDescription, ...] = (
         device_class=BinarySensorDeviceClass.RUNNING,
         icon="mdi:air-conditioner",
         value_fn=lambda d: d.get("ac_compressor"),
+    ),
+    CarLinkoBinarySensorDescription(
+        key="tyre_warning",
+        translation_key="tyre_warning",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        icon="mdi:car-tire-alert",
+        value_fn=lambda d: _tyre_warning(d.get("tyre_state")),
+        enabled_if=lambda d: d.get("tpms_type") == TPMS_INDIRECT,
     ),
 )
 

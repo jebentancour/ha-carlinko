@@ -24,7 +24,8 @@ alongside the rest of your home.
   - Power, regen power and energy consumption
   - Fuel level, fuel consumption and engine RPM (on cars with an engine)
   - Doors, ignition, A/C compressor
-  - Tyre pressure and temperature for each wheel
+  - Tyre pressure and temperature for each wheel; on cars with indirect TPMS, a per-wheel
+    tyre status (normal / insufficient / incompatible / under-inflated) and a tyre warning
   - Online / offline status of the car's connectivity module, and its firmware version
   - Vehicle photos (front, side, top) from your CarLinko account
   - Data source (cloud / Bluetooth) and an "at home" presence sensor when Bluetooth is enabled

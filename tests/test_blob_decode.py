@@ -77,6 +77,34 @@ class BlobDecode(unittest.TestCase):
         self.assertNotEqual(scaled["tyre_psi"][0], self.d["tyre_psi"][0])
 
 
+class TyreState(unittest.TestCase):
+    TAIL = "0000" + "01020400" + "07" * 3
+
+    def test_indirect_tpms_decodes_states(self):
+        cfg = capabilities.parse_vehicle_control_config({"tirePressureType": 2})
+        d = blob.decode_blob(STATUS + self.TAIL, cfg)
+        self.assertEqual(d["tyre_state"], ["insufficient", "incompatible", "under_inflated", "normal"])
+
+    def test_unknown_state_is_none(self):
+        cfg = capabilities.parse_vehicle_control_config({"tirePressureType": 2})
+        d = blob.decode_blob(STATUS + "0000" + "08000000" + "00" * 3, cfg)
+        self.assertEqual(d["tyre_state"], [None, "normal", "normal", "normal"])
+
+    def test_direct_tpms_ignores_states(self):
+        d = blob.decode_blob(STATUS + self.TAIL)
+        self.assertNotIn("tyre_state", d)
+
+    def test_short_blob_has_no_states(self):
+        cfg = capabilities.parse_vehicle_control_config({"tirePressureType": 2})
+        self.assertNotIn("tyre_state", blob.decode_blob(STATUS, cfg))
+
+    def test_tpms_type_defaults_to_direct(self):
+        self.assertEqual(capabilities.parse_vehicle_control_config({}).tpms_type, capabilities.TPMS_DIRECT)
+        self.assertEqual(capabilities.parse_vehicle_control_config({"tirePressureType": "x"}).tpms_type, capabilities.TPMS_DIRECT)
+        cfg = capabilities.parse_vehicle_control_config({"tirePressureType": "2"})
+        self.assertEqual(blob.decode_control_config(cfg)["tpms_type"], capabilities.TPMS_INDIRECT)
+
+
 class Plausibility(unittest.TestCase):
     def test_real_blob_is_plausible(self):
         self.assertTrue(blob.is_plausible(blob.decode_blob(STATUS)))

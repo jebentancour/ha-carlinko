@@ -28,7 +28,8 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .blob import CHARGING_CONNECTOR_STATES, CHARGING_STATUSES
+from .blob import CHARGING_CONNECTOR_STATES, CHARGING_STATUSES, TYRE_STATES
+from .capabilities import TPMS_DIRECT, TPMS_INDIRECT
 from .const import (
     CONF_DEVICE_SN,
     CONF_TRANSPORT_MODE,
@@ -210,8 +211,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     entities: list[SensorEntity] = [
         CarLinkoSensor(coordinator, entry, desc) for desc in SENSORS if desc.enabled_if is None or desc.enabled_if(data)
     ]
+    tpms_type = data.get("tpms_type", TPMS_DIRECT)
     for wheel_idx, position in enumerate(TYRE_POSITIONS):
-        entities.append(CarLinkoTyreSensor(coordinator, entry, wheel_idx, position, "tyre_psi", UnitOfPressure.PSI, SensorDeviceClass.PRESSURE))
+        if tpms_type == TPMS_DIRECT:
+            entities.append(
+                CarLinkoTyreSensor(coordinator, entry, wheel_idx, position, "tyre_psi", UnitOfPressure.PSI, SensorDeviceClass.PRESSURE)
+            )
+        elif tpms_type == TPMS_INDIRECT:
+            entities.append(CarLinkoTyreStateSensor(coordinator, entry, wheel_idx, position))
         entities.append(
             CarLinkoTyreSensor(
                 coordinator, entry, wheel_idx, position, "tyre_temp_c", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE
@@ -327,3 +334,26 @@ class CarLinkoTyreSensor(_CarLinkoEntityBase, SensorEntity):
         return values[self._wheel_idx]
 
 
+
+
+class CarLinkoTyreStateSensor(_CarLinkoEntityBase, SensorEntity):
+    """Per-wheel indirect-TPMS state, for cars that report no tyre pressure."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_icon = "mdi:car-tire-alert"
+
+    def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry, wheel_idx: int, position: str) -> None:
+        super().__init__(coordinator, entry)
+        self._wheel_idx = wheel_idx
+        self._attr_translation_key = f"tyre_{position}_state"
+        self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_tyre_state_{wheel_idx}"
+        self._attr_options = sorted(set(TYRE_STATES.values()))
+
+    @property
+    def native_value(self) -> Any:
+        if not self.coordinator.data:
+            return None
+        values = self.coordinator.data.get("tyre_state")
+        if not values or self._wheel_idx >= len(values):
+            return None
+        return values[self._wheel_idx]

@@ -13,6 +13,12 @@ DEFAULT_TPMS_SCALE = 1.373
 DEFAULT_TIRE_INVALID: frozenset[int] = frozenset({0xFF})
 DEFAULT_CHARGING_REMAINING_INVALID: frozenset[int] = frozenset({0x3FE, 0x3FF, 0x7FE, 0x7FF})
 
+# vehicleControlConfig.tirePressureType: direct sensors report per-wheel pressure, indirect TPMS
+# reports a per-wheel state only. A missing key means direct.
+TPMS_DIRECT = 1
+TPMS_INDIRECT = 2
+TPMS_NONE = 3
+
 
 @dataclass
 class VehicleInfo:
@@ -62,6 +68,7 @@ class ControlCapabilities:
 class VehicleControlConfig:
     """Per-model constants CarLinko publishes on `/user/vehicle` -> vehicleControlConfig."""
 
+    tpms_type: int = TPMS_DIRECT
     tpms_scale: float = DEFAULT_TPMS_SCALE
     tire_pressure_invalid: frozenset[int] = DEFAULT_TIRE_INVALID
     tire_temp_invalid: frozenset[int] = DEFAULT_TIRE_INVALID
@@ -97,6 +104,11 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
     formula = str(cfg.get("appKpaFormula") or cfg.get("webTirePressureFormula") or "")
     m = re.search(r"data\s*\*\s*([0-9]*\.?[0-9]+)", formula)
     tpms_scale = float(m.group(1)) if m else DEFAULT_TPMS_SCALE
+
+    try:
+        tpms_type = int(cfg.get("tirePressureType") or TPMS_DIRECT)
+    except (TypeError, ValueError):
+        tpms_type = TPMS_DIRECT
 
     tire_pressure_invalid = _hex_set(cfg.get("tirePressureInvalid")) or DEFAULT_TIRE_INVALID
     tire_temp_invalid = _hex_set(cfg.get("tireTempInvalid")) or DEFAULT_TIRE_INVALID
@@ -136,6 +148,7 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
     )
 
     return VehicleControlConfig(
+        tpms_type=tpms_type,
         tpms_scale=tpms_scale,
         tire_pressure_invalid=tire_pressure_invalid,
         tire_temp_invalid=tire_temp_invalid,

@@ -117,6 +117,10 @@
       "tyre_front_right_temperature": { "name": "Tyre Front Right Temperature" },
       "tyre_rear_left_temperature": { "name": "Tyre Rear Left Temperature" },
       "tyre_rear_right_temperature": { "name": "Tyre Rear Right Temperature" },
+      "tyre_front_left_state": { "name": "Tyre Front Left Status", "state": { "normal": "Normal", "insufficient": "Insufficient", "incompatible": "Incompatible", "under_inflated": "Under-inflated" } },
+      "tyre_front_right_state": { "name": "Tyre Front Right Status", "state": { "normal": "Normal", "insufficient": "Insufficient", "incompatible": "Incompatible", "under_inflated": "Under-inflated" } },
+      "tyre_rear_left_state": { "name": "Tyre Rear Left Status", "state": { "normal": "Normal", "insufficient": "Insufficient", "incompatible": "Incompatible", "under_inflated": "Under-inflated" } },
+      "tyre_rear_right_state": { "name": "Tyre Rear Right Status", "state": { "normal": "Normal", "insufficient": "Insufficient", "incompatible": "Incompatible", "under_inflated": "Under-inflated" } },
       "data_source": {
         "name": "Data Source",
         "state": {
@@ -134,7 +138,8 @@
       "door_rear_right": { "name": "Door Rear Right" },
       "ignition": { "name": "Ignition" },
       "charging": { "name": "Charging" },
-      "ac_compressor": { "name": "A/C Compressor" }
+      "ac_compressor": { "name": "A/C Compressor" },
+      "tyre_warning": { "name": "Tyre Warning" }
     },
     "image": {
       "front": { "name": "Front" },
