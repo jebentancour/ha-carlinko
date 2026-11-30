@@ -19,6 +19,11 @@ TPMS_DIRECT = 1
 TPMS_INDIRECT = 2
 TPMS_NONE = 3
 
+# vehicleControlConfig.TrunkType picks which flag says the trunk can be opened remotely:
+# 0 = Trunk, 1 = PowerLiftgate. A missing or other value means no remote trunk.
+TRUNK_TYPE_TRUNK = 0
+TRUNK_TYPE_POWER_LIFTGATE = 1
+
 
 @dataclass
 class VehicleInfo:
@@ -91,6 +96,18 @@ def _hex_set(values: Any) -> frozenset[int] | None:
         return None
 
 
+def _remote_trunk(cfg: dict[str, Any]) -> bool:
+    try:
+        trunk_type = int(cfg.get("TrunkType"))
+    except (TypeError, ValueError):
+        return False
+    if trunk_type == TRUNK_TYPE_TRUNK:
+        return bool(cfg.get("Trunk"))
+    if trunk_type == TRUNK_TYPE_POWER_LIFTGATE:
+        return bool(cfg.get("PowerLiftgate"))
+    return False
+
+
 def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
     cfg = raw
     if isinstance(cfg, str):
@@ -125,7 +142,7 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
         windows_vent=bool(cfg.get("WindowsVent")),
         sunroof=bool(cfg.get("Sunroof")),
         sunroof_tilt=bool(cfg.get("SunroofTilting")),
-        liftgate=bool(cfg.get("PowerLiftgate")),
+        liftgate=_remote_trunk(cfg),
         find=bool(cfg.get("Search")),
         engine=bool(cfg.get("Engine")),
         charging=bool(cfg.get("ChargingManagement")),

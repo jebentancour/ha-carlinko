@@ -152,6 +152,17 @@ class Capabilities(unittest.TestCase):
         cfg = capabilities.parse_vehicle_control_config("not json")
         self.assertFalse(cfg.capabilities.lock)
 
+    def test_trunk_type_selects_flag(self):
+        def liftgate(raw):
+            return capabilities.parse_vehicle_control_config(raw).capabilities.liftgate
+
+        self.assertTrue(liftgate({"TrunkType": 1, "PowerLiftgate": True, "Trunk": False}))
+        self.assertFalse(liftgate({"TrunkType": 1, "PowerLiftgate": False, "Trunk": True}))
+        self.assertTrue(liftgate({"TrunkType": 0, "Trunk": True, "PowerLiftgate": False}))
+        self.assertFalse(liftgate({"TrunkType": 0, "Trunk": False, "PowerLiftgate": True}))
+        self.assertFalse(liftgate({"PowerLiftgate": True, "Trunk": True}))
+        self.assertFalse(liftgate({"TrunkType": 99, "PowerLiftgate": True, "Trunk": True}))
+
     def test_decode_control_config_prefixes_flags(self):
         cfg = capabilities.parse_vehicle_control_config({"Lock": 1})
         flat = blob.decode_control_config(cfg)
