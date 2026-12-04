@@ -19,6 +19,10 @@ CONF_VEHICLE_IMG_TOP = "vehicle_img_top"
 CONF_SCAN_INTERVAL = "scan_interval"
 DEFAULT_SCAN_INTERVAL = 120
 MIN_SCAN_INTERVAL = 30
+CONF_CLOUD_TELEMETRY = "cloud_telemetry"
+CONF_ALLOW_INSECURE_WEBSOCKET = "allow_insecure_websocket"
+CLOUD_TELEMETRY_PUSH = "push"
+CLOUD_TELEMETRY_POLL = "poll"
 
 # Per-vehicle data needed for BLE control and device discovery.
 CONF_VIN = "vin"
