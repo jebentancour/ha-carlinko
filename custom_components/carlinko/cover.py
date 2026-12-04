@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.cover import (
+    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
@@ -34,6 +35,11 @@ from .const import (
 )
 from .coordinator import CarLinkoCoordinator
 
+# Vent / tilt has no graduated position: it reads as this much open.
+VENT_POSITION = 10
+# Highest requested position that maps to vent / tilt; anything above opens fully.
+VENT_MAX_POSITION = 50
+
 # (unique-id suffix, telemetry key) per window.
 _WINDOWS: tuple[tuple[str, str], ...] = (
     ("front_left", "window_front_left"),
@@ -56,6 +62,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     if data.get("control_windows_open") or data.get("control_windows_close"):
         entities += [CarLinkoWindowCover(coordinator, entry, position, key) for position, key in _WINDOWS]
     async_add_entities(entities)
+
+
+def _position_opcode(position: int, close: str, open_: str, vent: str | None) -> str:
+    """Opcode for a requested position: 0 closes, up to VENT_MAX_POSITION vents, above opens."""
+    if position == 0:
+        return close
+    if vent and position <= VENT_MAX_POSITION:
+        return vent
+    return open_
 
 
 class CarLinkoLiftgateCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
@@ -108,10 +123,10 @@ class CarLinkoSunroofCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
         super().__init__(coordinator)
         self._entry = entry
         self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_sunroof"
-        features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
-        if coordinator.data and coordinator.data.get("control_sunroof_tilt"):
-            features |= CoverEntityFeature.OPEN_TILT | CoverEntityFeature.CLOSE_TILT
-        self._attr_supported_features = features
+        self._tilt = bool(coordinator.data and coordinator.data.get("control_sunroof_tilt"))
+        self._attr_supported_features = (
+            CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.SET_POSITION
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -131,12 +146,13 @@ class CarLinkoSunroofCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
         return None if state is None else state == "closed"
 
     @property
-    def current_cover_tilt_position(self) -> int | None:
-        # No graduated position: tilted reads as 100, anything else as 0.
+    def current_cover_position(self) -> int | None:
         if not self.coordinator.data:
             return None
         state = self.coordinator.data.get("sunroof_state")
-        return None if state is None else (100 if state == "tilted" else 0)
+        if state is None:
+            return None
+        return {"closed": 0, "tilted": VENT_POSITION}.get(state, 100)
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         await self.coordinator.client.send_control(
@@ -150,16 +166,12 @@ class CarLinkoSunroofCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
         )
         await self.coordinator.async_request_refresh()
 
-    async def async_open_cover_tilt(self, **kwargs: Any) -> None:
-        await self.coordinator.client.send_control(
-            self._entry.data[CONF_VEHICLE_ID], self._entry.data[CONF_DEVICE_SN], CMD_SUNROOF_TILT
+    async def async_set_cover_position(self, **kwargs: Any) -> None:
+        opcode = _position_opcode(
+            kwargs[ATTR_POSITION], CMD_SUNROOF_CLOSE, CMD_SUNROOF_OPEN, CMD_SUNROOF_TILT if self._tilt else None
         )
-        await self.coordinator.async_request_refresh()
-
-    async def async_close_cover_tilt(self, **kwargs: Any) -> None:
-        # No separate untilt opcode; closing the tilt closes the sunroof.
         await self.coordinator.client.send_control(
-            self._entry.data[CONF_VEHICLE_ID], self._entry.data[CONF_DEVICE_SN], CMD_SUNROOF_CLOSE
+            self._entry.data[CONF_VEHICLE_ID], self._entry.data[CONF_DEVICE_SN], opcode
         )
         await self.coordinator.async_request_refresh()
 
@@ -220,13 +232,14 @@ class CarLinkoWindowCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
         self._attr_translation_key = f"window_{position}"
         self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_window_{position}"
         data = coordinator.data or {}
+        self._vent = bool(data.get("control_windows_vent"))
         features = CoverEntityFeature(0)
         if data.get("control_windows_open"):
             features |= CoverEntityFeature.OPEN
         if data.get("control_windows_close"):
             features |= CoverEntityFeature.CLOSE
-        if data.get("control_windows_vent"):
-            features |= CoverEntityFeature.OPEN_TILT | CoverEntityFeature.CLOSE_TILT
+        if data.get("control_windows_open") and data.get("control_windows_close"):
+            features |= CoverEntityFeature.SET_POSITION
         self._attr_supported_features = features
 
     @property
@@ -247,12 +260,13 @@ class CarLinkoWindowCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
         return None if state is None else state == "closed"
 
     @property
-    def current_cover_tilt_position(self) -> int | None:
-        # Same convention as the sunroof: vent reads as 100.
+    def current_cover_position(self) -> int | None:
         if not self.coordinator.data:
             return None
         state = self.coordinator.data.get(self._data_key)
-        return None if state is None else (100 if state == "vent" else 0)
+        if state is None:
+            return None
+        return {"closed": 0, "vent": VENT_POSITION}.get(state, 100)
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         await self.coordinator.client.send_control(
@@ -266,15 +280,11 @@ class CarLinkoWindowCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
         )
         await self.coordinator.async_request_refresh()
 
-    async def async_open_cover_tilt(self, **kwargs: Any) -> None:
-        await self.coordinator.client.send_control(
-            self._entry.data[CONF_VEHICLE_ID], self._entry.data[CONF_DEVICE_SN], CMD_WINDOWS_VENT
+    async def async_set_cover_position(self, **kwargs: Any) -> None:
+        opcode = _position_opcode(
+            kwargs[ATTR_POSITION], CMD_WINDOWS_CLOSE, CMD_WINDOWS_OPEN, CMD_WINDOWS_VENT if self._vent else None
         )
-        await self.coordinator.async_request_refresh()
-
-    async def async_close_cover_tilt(self, **kwargs: Any) -> None:
-        # No separate unvent opcode; closing the tilt closes the windows.
         await self.coordinator.client.send_control(
-            self._entry.data[CONF_VEHICLE_ID], self._entry.data[CONF_DEVICE_SN], CMD_WINDOWS_CLOSE
+            self._entry.data[CONF_VEHICLE_ID], self._entry.data[CONF_DEVICE_SN], opcode
         )
         await self.coordinator.async_request_refresh()

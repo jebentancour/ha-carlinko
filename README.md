@@ -133,6 +133,8 @@ absent.
 - **Windows:** the car only supports opening, closing or venting all windows at once. There's
   one entity per window so each can show its own state, but controlling any of them moves
   all four.
+- **Vent and tilt:** windows and sunroof report position 0 when closed, 10 when vented or
+  tilted, and 100 when open. Setting a position from 1 to 50 vents (or tilts), above 50 opens.
 - **A/C:** the `climate` entity offers *Off*, *Auto*, and — where the car supports them —
   *Heat* and *Cool*, which trigger Quick Heat and Quick Cool. Target temperature follows the
   range and step size of your model.
