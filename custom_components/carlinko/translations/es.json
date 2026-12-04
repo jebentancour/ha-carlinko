@@ -51,6 +51,12 @@
         "vn": "Vietnam"
       }
     },
+    "cloud_telemetry": {
+      "options": {
+        "push": "WebSocket con sondeo de respaldo",
+        "poll": "Solo sondeo"
+      }
+    },
     "transport_mode": {
       "options": {
         "cloud": "Solo nube",
@@ -63,10 +69,14 @@
     "step": {
       "init": {
         "data": {
+          "allow_insecure_websocket": "Permitir WebSocket sin cifrar",
+          "cloud_telemetry": "Telemetría en la nube",
           "scan_interval": "Intervalo de consulta (segundos)",
           "transport_mode": "Transporte"
         },
         "data_description": {
+          "allow_insecure_websocket": "Permite conexiones ws://. El token de sesión y los datos del vehículo se transmiten sin cifrar.",
+          "cloud_telemetry": "Usa WebSocket seguro cuando está disponible y consulta por HTTPS si dejan de llegar datos.",
           "transport_mode": "Solo nube usa la nube de CarLinko. Bluetooth y nube usa Bluetooth cuando el vehículo está en rango de un adaptador Bluetooth de Home Assistant y recurre a la nube cuando está fuera de rango. Solo Bluetooth nunca usa la nube — para cuando la cuenta de nube no está habilitada. Los sensores no retroceden: un dato se acepta solo si su odómetro es igual o mayor al último visto."
         }
       }

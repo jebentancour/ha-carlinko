@@ -1,16 +1,21 @@
 """Cloud transport for CarLinko: request signing, login and signed GET/POST.
 
 This is the "cloud pipe". The protocol payloads it carries (remote-control opcodes, the status blob)
-are decoded elsewhere; this module only signs requests, authenticates and moves bytes over HTTPS.
+are decoded elsewhere; this module signs requests, authenticates and opens secure connections.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import time
 from typing import Any
+from urllib.parse import quote
+
+from yarl import URL
 
 import aiohttp
 
@@ -23,6 +28,8 @@ from .const import (
     USER_AGENT,
 )
 
+
+_LOGGER = logging.getLogger(__name__)
 
 class CarLinkoAuthError(Exception):
     """Login/credentials rejected."""
@@ -78,20 +85,30 @@ class CloudTransport:
         password: str,
         region: str,
         time_zone: str,
+        *,
+        allow_insecure_websocket: bool = False,
     ) -> None:
         self._session = session
         self._email = email
         self._password = password
         self._region = region
         self._time_zone = time_zone
+        self._allow_insecure_websocket = allow_insecure_websocket
         self.token: str | None = None
+        self._login_lock = asyncio.Lock()
 
     @property
     def api_base(self) -> str:
         return f"https://cqr-api-{self._region}.hzhjcl.com"
 
-    async def login(self) -> str:
-        """Log in with the stored account, return + cache the new session token."""
+    async def login(self, *, expired_token: str | None = None) -> str:
+        """Reuse the current token unless this caller observed it expire."""
+        async with self._login_lock:
+            if self.token and self.token != expired_token:
+                return self.token
+            return await self._login()
+
+    async def _login(self) -> str:
         body = {
             "account": self._email,
             "password": self._password,
@@ -113,7 +130,7 @@ class CloudTransport:
                 f"{self.api_base}/user/login", json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=20)
             ) as resp:
                 text = await resp.text()
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise CarLinkoConnectionError(str(err)) from err
         try:
             data = json.loads(text)
@@ -132,17 +149,21 @@ class CloudTransport:
         self.token = token
         return token
 
-    async def signed_get(self, path: str, _retried: bool = False) -> dict[str, Any]:
+    async def signed_get(
+        self, path: str, *, sign_params: dict[str, Any] | None = None, _retried: bool = False
+    ) -> dict[str, Any]:
         """GET a token-authed endpoint; re-logs in and retries once if the token has expired."""
-        if not self.token:
-            await self.login()
-        headers = _headers_for({}, token=self.token)
+        token = await self.login()
+        headers = _headers_for(sign_params or {}, token=token)
         try:
             async with self._session.get(
-                f"{self.api_base}{path}", headers=headers, timeout=aiohttp.ClientTimeout(total=20)
+                f"{self.api_base}{path}",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=20),
+                allow_redirects=False,
             ) as resp:
                 text = await resp.text()
-        except aiohttp.ClientError as err:
+        except (aiohttp.ClientError, TimeoutError) as err:
             raise CarLinkoConnectionError(str(err)) from err
         try:
             data = json.loads(text)
@@ -151,11 +172,58 @@ class CloudTransport:
 
         code = str(data.get("code"))
         if code == CODE_TOKEN_EXPIRED and not _retried:
-            await self.login()
-            return await self.signed_get(path, _retried=True)
+            await self.login(expired_token=token)
+            return await self.signed_get(path, sign_params=sign_params, _retried=True)
         if code != "0000":
             raise CarLinkoConnectionError(data.get("msg") or f"request to {path} failed: {data}")
         return data
+
+    async def websocket_endpoint(self, device_sn: str) -> URL:
+        """Discover the CarLinko WebSocket endpoint allowed by this entry."""
+        response = await self.signed_get(
+            f"/netty/getConnect/2/{quote(device_sn, safe='')}", sign_params={"sn": device_sn}
+        )
+        address = response.get("data")
+        if isinstance(address, dict):
+            address = address.get("url") or address.get("wsUrl") or address.get("ws")
+        url = URL(address.strip()) if isinstance(address, str) else URL()
+        _LOGGER.debug(
+            "CarLinko WebSocket discovery for %s advertised %s",
+            self._region,
+            url.scheme if url.scheme in {"https", "wss", "http", "ws"} else "no supported scheme",
+        )
+        if url.scheme in {"http", "https"}:
+            url = url.with_scheme("wss" if url.scheme == "https" else "ws")
+        allowed_schemes = {"wss", "ws"} if self._allow_insecure_websocket else {"wss"}
+        if (
+            url.scheme not in allowed_schemes
+            or not (url.host or "").endswith(".hzhjcl.com")
+            or url.user is not None
+            or url.fragment
+        ):
+            raise CarLinkoConnectionError("CarLinko did not advertise an allowed WebSocket endpoint")
+        return url
+
+    async def open_websocket(self, url: URL) -> aiohttp.ClientWebSocketResponse:
+        """Verify the handshake before the stream can send its session token."""
+        if url.scheme != "wss" and not (url.scheme == "ws" and self._allow_insecure_websocket):
+            raise CarLinkoConnectionError("Unencrypted CarLinko WebSocket is disabled")
+        async with asyncio.timeout(15):
+            socket = await self._session.ws_connect(
+                url, headers={"User-Agent": USER_AGENT}, ssl=True, heartbeat=20, max_msg_size=16384
+            )
+        if url.scheme == "wss":
+            tls = socket.get_extra_info("ssl_object")
+            trusted_peer = tls is not None and tls.server_hostname == url.raw_host
+        else:
+            # aiohttp has no public handshake URL or redirect control on this API.
+            # Only send the token to the plaintext address returned by HTTPS discovery.
+            response = socket._response
+            trusted_peer = not response.history and response.url == url
+        if not trusted_peer:
+            await socket.close()
+            raise CarLinkoConnectionError("CarLinko WebSocket redirected to an unexpected peer")
+        return socket
 
     async def _remote_control(
         self, vehicle_id: str, device_sn: str, data_hex: str, timeout: int = 20
@@ -165,8 +233,7 @@ class CloudTransport:
         The same payload travels identically over BLE and the cloud; the cloud echoes the car's reply
         in the response ``data`` field (``deviceSn__<hex>``). Raises on an offline or rejected result.
         """
-        if not self.token:
-            await self.login()
+        token = await self.login()
         body = {"vehicleId": vehicle_id, "deviceSn": device_sn, "data": data_hex, "timeOut": timeout}
 
         async def _post(token: str) -> dict[str, Any]:
@@ -180,17 +247,17 @@ class CloudTransport:
                     timeout=aiohttp.ClientTimeout(total=timeout + 8),
                 ) as resp:
                     text = await resp.text()
-            except aiohttp.ClientError as err:
+            except (aiohttp.ClientError, TimeoutError) as err:
                 raise CarLinkoConnectionError(str(err)) from err
             try:
                 return json.loads(text)
             except json.JSONDecodeError as err:
                 raise CarLinkoConnectionError(f"non-JSON response from remoteControl: {text[:200]!r}") from err
 
-        resp = await _post(self.token)
+        resp = await _post(token)
         # Only resend after an expired token: any other rejection may mean the car already got it.
         if str(resp.get("code")) == CODE_TOKEN_EXPIRED:
-            resp = await _post(await self.login())
+            resp = await _post(await self.login(expired_token=token))
         code = str(resp.get("code"))
         if code in CODES_DEVICE_OFFLINE:
             raise CarLinkoDeviceOfflineError(resp.get("msg") or f"device offline (code {code})")
