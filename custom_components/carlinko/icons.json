@@ -1,0 +1,24 @@
+{
+  "entity": {
+    "cover": {
+      "liftgate": {
+        "default": "mdi:car-back"
+      },
+      "sunroof": {
+        "default": "mdi:car-convertible"
+      },
+      "window_front_left": {
+        "default": "mdi:car-door"
+      },
+      "window_front_right": {
+        "default": "mdi:car-door"
+      },
+      "window_rear_left": {
+        "default": "mdi:car-door"
+      },
+      "window_rear_right": {
+        "default": "mdi:car-door"
+      }
+    }
+  }
+}
