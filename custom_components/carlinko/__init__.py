@@ -1,6 +1,7 @@
 """The CarLinko integration (Jaecoo / Omoda / Chery EVs on the CarLinko cloud, with optional BLE)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from homeassistant.components import bluetooth
@@ -14,6 +15,7 @@ from .api import CarLinkoClient
 from .ble import CarLinkoBleUnavailable
 from .cloud import CarLinkoConnectionError
 from .const import (
+    CONF_ALLOW_INSECURE_WEBSOCKET,
     CONF_BLE_ADDRESS,
     CONF_DEVICE_SN,
     CONF_REGION,
@@ -54,6 +56,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config.time_zone,
         transport_mode=transport_mode,
         device_sn=entry.data[CONF_DEVICE_SN],
+        allow_insecure_websocket=entry.options.get(CONF_ALLOW_INSECURE_WEBSOCKET, False),
     )
 
     vin, user_id = await _resolve_identity(hass, entry, client)
@@ -63,10 +66,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await _setup_ble_transport(hass, entry, client, vin, user_id)
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
-    await coordinator.async_config_entry_first_refresh()
-
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entries = hass.data.setdefault(DOMAIN, {})
+    try:
+        await coordinator.async_config_entry_first_refresh()
+        entries[entry.entry_id] = coordinator
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except (Exception, asyncio.CancelledError):
+        entries.pop(entry.entry_id, None)
+        await coordinator.async_stop_stream()
+        raise
+    coordinator.async_start_fallback()
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
@@ -170,5 +179,6 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        hass.data[DOMAIN].pop(entry.entry_id)
+        coordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        await coordinator.async_stop_stream()
     return unloaded

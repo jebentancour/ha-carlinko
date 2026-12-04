@@ -27,6 +27,10 @@ from .cloud import (
 )
 from .const import (
     CONF_BLE_ADDRESS,
+    CLOUD_TELEMETRY_POLL,
+    CLOUD_TELEMETRY_PUSH,
+    CONF_ALLOW_INSECURE_WEBSOCKET,
+    CONF_CLOUD_TELEMETRY,
     CONF_DEVICE_SN,
     CONF_REGION,
     CONF_SCAN_INTERVAL,
@@ -46,6 +50,7 @@ from .const import (
     DOMAIN,
     MIN_SCAN_INTERVAL,
     REGIONS,
+    TRANSPORT_BLE,
     TRANSPORT_MODES,
 )
 
@@ -208,22 +213,35 @@ class CarLinkoOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> Any:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data={**self._entry.options, **user_input})
 
         current_scan = self._entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         current_transport = self._entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
-                    vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
-                ),
-                vol.Required(CONF_TRANSPORT_MODE, default=current_transport): SelectSelector(
-                    SelectSelectorConfig(
-                        options=list(TRANSPORT_MODES),
-                        mode=SelectSelectorMode.DROPDOWN,
-                        translation_key="transport_mode",
-                    )
-                ),
-            }
-        )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        fields = {
+            vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
+                vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
+            ),
+            vol.Required(CONF_TRANSPORT_MODE, default=current_transport): SelectSelector(
+                SelectSelectorConfig(
+                    options=list(TRANSPORT_MODES),
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="transport_mode",
+                )
+            ),
+        }
+        if current_transport != TRANSPORT_BLE:
+            fields[vol.Required(
+                CONF_CLOUD_TELEMETRY,
+                default=self._entry.options.get(CONF_CLOUD_TELEMETRY, CLOUD_TELEMETRY_PUSH),
+            )] = SelectSelector(
+                SelectSelectorConfig(
+                    options=[CLOUD_TELEMETRY_PUSH, CLOUD_TELEMETRY_POLL],
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="cloud_telemetry",
+                )
+            )
+            fields[vol.Required(
+                CONF_ALLOW_INSECURE_WEBSOCKET,
+                default=self._entry.options.get(CONF_ALLOW_INSECURE_WEBSOCKET, False),
+            )] = bool
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))

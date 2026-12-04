@@ -97,8 +97,17 @@ different region — try another one from the list.
 
 **Settings → Devices & services → CarLinko → Configure**
 
-- **Poll interval** — how often the car's status is refreshed. Default 120 s, minimum 30 s.
-  CarLinko doesn't publish a rate limit, so keep it reasonable.
+- **Poll interval** — how often to poll when polling is needed, and how long to wait before
+  treating WebSocket telemetry as stale. Default 120 s, minimum 30 s.
+- **Cloud telemetry** — **WebSocket with polling fallback** (default) receives updates
+  through a secure WebSocket when the regional server provides one. If updates stop, the
+  integration requests a snapshot, then falls back to HTTPS polling until valid updates
+  resume. **Polling only** uses the existing HTTPS polling workflow. This option applies
+  to cloud-enabled transports.
+- **Allow unencrypted WebSocket** — off by default. Enable this only if you want to use
+  WebSocket telemetry on a server that advertises a plaintext endpoint. With this enabled,
+  a `ws://` connection sends the session token and vehicle telemetry without encryption.
+  The setting applies only in WebSocket mode.
 - **Transport** — how commands and telemetry travel:
   - **Cloud only** (default) — always use the CarLinko cloud.
   - **Bluetooth and cloud** — use Bluetooth when the car is in range of a Home Assistant
@@ -149,8 +158,9 @@ absent.
 
 ## Known limitations
 
-- Polling, not streaming: whether over the cloud or Bluetooth, the car is read once per poll
-  interval, so a drive is recorded as one data point per interval rather than a continuous stream.
+- Bluetooth telemetry and cloud polling sample the car once per poll interval. WebSocket
+  updates depend on when the vehicle reports to CarLinko and on regional support for secure
+  WebSockets.
 - Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and the car
   accepts a single BLE client at a time — if the official app is connected, Home Assistant waits.
 - There's no per-window control (see above).
@@ -159,7 +169,9 @@ absent.
 ## Security & privacy
 
 Your credentials are stored only in Home Assistant's own config entry storage and are sent
-only to CarLinko's servers over HTTPS — exactly like the official app. There is no
+only to CarLinko's servers over HTTPS. WebSocket telemetry uses certificate-verified connections
+by default. If you opt in to plaintext WebSockets, the session token and telemetry on those
+connections travel without encryption. There is no
 third-party backend, no analytics and no telemetry sent anywhere else. Use this integration
 only with your own account and car.
 

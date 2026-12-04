@@ -51,6 +51,8 @@ from .const import (
     TRANSPORT_CLOUD,
 )
 
+from .websocket import TelemetryStream
+
 _LOGGER = logging.getLogger(__name__)
 
 # How long a status blob read back right after a control stays usable for the follow-up poll.
@@ -96,8 +98,13 @@ class CarLinkoClient:
         device_sn: str | None = None,
         ble_send: Callable[[str], Awaitable[str | None]] | None = None,
         ble_read: Callable[[], Awaitable[tuple[str, str, str] | None]] | None = None,
+        *,
+        allow_insecure_websocket: bool = False,
     ) -> None:
-        self._cloud = CloudTransport(session, email, password, region, time_zone)
+        self._cloud = CloudTransport(
+            session, email, password, region, time_zone,
+            allow_insecure_websocket=allow_insecure_websocket,
+        )
         self._transport_mode = transport_mode
         self._device_sn = device_sn
         # BLE transport callables, injected by __init__.py (keep this client HA/bleak-free).
@@ -130,6 +137,12 @@ class CarLinkoClient:
     async def login(self) -> str:
         """Log in with the stored account, return + cache the new session token."""
         return await self._cloud.login()
+
+    def telemetry_stream(self, vehicle_id: str) -> TelemetryStream | None:
+        """Build a read-only stream for a configured device."""
+        if self._device_sn:
+            return TelemetryStream(self._cloud, vehicle_id, self._device_sn)
+        return None
 
     async def get_user_id(self) -> str:
         """Fetch the account's userId (`/user/info` -> data.id), needed for BLE control."""
@@ -377,8 +390,8 @@ class CarLinkoClient:
             raise
         return self._decode_candidate(r23, r24, r77, "cloud")
 
-    def _decode_fresh_blob(self, blob: str, source: str) -> dict[str, Any] | None:
-        """Decode a status blob a just-completed control read back (last-known firmware, no app gate)."""
+    def _decode_status_blob(self, blob: str, source: str) -> dict[str, Any] | None:
+        """Decode a direct status blob with the last known firmware metadata."""
         try:
             raw = bytes.fromhex(blob)
         except ValueError:
@@ -414,9 +427,20 @@ class CarLinkoClient:
         r23, r24, r77 = replies
         return self._decode_candidate(r23, r24, r77, "ble")
 
+    def websocket_telemetry(self, blob: str) -> dict[str, Any] | None:
+        """Decode a status frame delivered directly by the cloud stream."""
+        return self._decode_status_blob(blob, "cloud")
+
+    def take_control_telemetry(self) -> dict[str, Any] | None:
+        """Consume the status read back by a completed control."""
+        fresh = self._take_fresh_blob()
+        return self._decode_status_blob(*fresh) if fresh is not None else None
+
     # ---- combined poll, one update cycle ----
 
-    async def poll_telemetry(self, vehicle_id: str) -> list[dict[str, Any]]:
+    async def poll_telemetry(
+        self, vehicle_id: str, *, include_cloud: bool = True
+    ) -> list[dict[str, Any]]:
         """Poll one cycle; return a decoded state per reachable source (empty if none reached).
 
         The per-model control config lives on `/user/vehicle`, which answers even while the car
@@ -429,11 +453,8 @@ class CarLinkoClient:
         await self.get_vehicle_control_config(vehicle_id)
         # A control just read state back: that is this cycle's state, so use it and skip a re-read
         # (avoids a needless BLE reconnect / cloud round-trip right after acting).
-        fresh = self._take_fresh_blob()
-        if fresh is not None:
-            state = self._decode_fresh_blob(*fresh)
-            if state is not None:
-                return [state]
+        if (state := self.take_control_telemetry()) is not None:
+            return [state]
         mode = self._transport_mode
         if mode == TRANSPORT_CLOUD:
             order: tuple[str, ...] = ("cloud",)
@@ -443,6 +464,8 @@ class CarLinkoClient:
             order = ("ble", "cloud")
         candidates: list[dict[str, Any]] = []
         for source in order:
+            if source == "cloud" and not include_cloud:
+                continue
             state = (
                 await self._ble_state_candidate(vehicle_id)
                 if source == "ble"

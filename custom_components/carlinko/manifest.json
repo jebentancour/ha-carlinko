@@ -5,7 +5,7 @@
   "config_flow": true,
   "dependencies": ["bluetooth"],
   "documentation": "https://github.com/jebentancour/ha-carlinko",
-  "iot_class": "cloud_polling",
+  "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/jebentancour/ha-carlinko/issues",
   "requirements": ["bleak-retry-connector>=3.5.0"],
   "version": "0.16.0"
