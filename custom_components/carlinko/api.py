@@ -332,7 +332,9 @@ class CarLinkoClient:
         path, no 55AA/CRC wrapper on the cloud side).
         """
         if r23 != FW_LOCATION_APP_MODE:
+            _LOGGER.debug("%s telemetry: not in app mode (23=%s), read stopped", source, r23)
             return None
+        _LOGGER.debug("%s telemetry: 77=%s", source, r77)
         if not r77:
             return None
         try:
@@ -382,6 +384,7 @@ class CarLinkoClient:
 
     def _decode_fresh_blob(self, blob: str, source: str) -> dict[str, Any] | None:
         """Decode a status blob a just-completed control read back (last-known firmware, no app gate)."""
+        _LOGGER.debug("%s telemetry after control: 77=%s", source, blob)
         try:
             raw = bytes.fromhex(blob)
         except ValueError:
