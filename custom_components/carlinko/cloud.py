@@ -19,6 +19,8 @@ from .const import (
     APP_VERSION,
     CODE_TOKEN_EXPIRED,
     CODES_DEVICE_OFFLINE,
+    CONTROL_ACK_TIMEOUT,
+    REPLY_TIMEOUT,
     SIGN_KEY,
     USER_AGENT,
 )
@@ -158,7 +160,7 @@ class CloudTransport:
         return data
 
     async def _remote_control(
-        self, vehicle_id: str, device_sn: str, data_hex: str, timeout: int = 20
+        self, vehicle_id: str, device_sn: str, data_hex: str, timeout: int = REPLY_TIMEOUT
     ) -> dict[str, Any]:
         """POST a payload to ``/remoteControl`` and return the accepted response JSON.
 
@@ -199,13 +201,13 @@ class CloudTransport:
         return resp
 
     async def post_remote_control(
-        self, vehicle_id: str, device_sn: str, payload_hex: str, timeout: int = 20
+        self, vehicle_id: str, device_sn: str, payload_hex: str, timeout: int = CONTROL_ACK_TIMEOUT
     ) -> str | None:
         """Send a control payload and return the car's reply hex (None if it sent none in time)."""
         return _reply_hex(await self._remote_control(vehicle_id, device_sn, payload_hex, timeout))
 
     async def query(
-        self, vehicle_id: str, device_sn: str, opcode: str, timeout: int = 20
+        self, vehicle_id: str, device_sn: str, opcode: str, timeout: int = REPLY_TIMEOUT
     ) -> str | None:
         """Issue a plain-text read opcode (``23``/``24``/``77``) and return the car's reply hex.
 

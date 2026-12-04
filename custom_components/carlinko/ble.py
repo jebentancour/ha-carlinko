@@ -12,7 +12,15 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from .const import CONTROL_RESULT_NOT_ENROLLED, CONTROL_RESULT_OK, CONTROL_RESULT_REASONS, FW_LOCATION_APP_MODE
+from .const import (
+    CONTROL_ACK_TIMEOUT,
+    CONTROL_RESULT_NOT_ENROLLED,
+    CONTROL_RESULT_OK,
+    CONTROL_RESULT_REASONS,
+    FW_LOCATION_APP_MODE,
+    POST_CONTROL_DELAY,
+    REPLY_TIMEOUT,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -92,8 +100,6 @@ def is_query_reply(opcode: int, body: bytes, crc_ok: bool) -> bool:
     return crc_ok and len(body) >= QUERY_REPLY_MIN_LEN and body[0] == opcode
 
 _CONNECT_TIMEOUT = 20.0
-_REPLY_TIMEOUT = 8.0
-_POST_CONTROL_DELAY = 2.0  # Stay connected after a control so the car actuates and pushes new status.
 
 
 class CarLinkoBleError(Exception):
@@ -255,20 +261,20 @@ class _Session:
             if body and body[0] == prefix and (validate is None or validate(body, ok)):
                 return body, ok
 
-    async def query(self, opcode: int, timeout: float = _REPLY_TIMEOUT) -> tuple[bytes, bool]:
+    async def query(self, opcode: int, timeout: float = REPLY_TIMEOUT) -> tuple[bytes, bool]:
         self._drain()
         await self._client.write_gatt_char(RX, frame(bytes([opcode])), response=False)
         return await self._wait_for(
             opcode, timeout, validate=lambda body, ok: is_query_reply(opcode, body, ok)
         )
 
-    async def read_status(self, timeout: float = _REPLY_TIMEOUT) -> bytes:
+    async def read_status(self, timeout: float = REPLY_TIMEOUT) -> bytes:
         self._drain()
         await self._client.write_gatt_char(RX, frame(bytes([CMD_STATUS])), response=False)
         body, _ok = await self._wait_for(CMD_STATUS, timeout, validate=is_status_blob)
         return body
 
-    async def send_control(self, control_body: bytes, timeout: float = _REPLY_TIMEOUT) -> int | None:
+    async def send_control(self, control_body: bytes, timeout: float = CONTROL_ACK_TIMEOUT) -> int | None:
         """Write a control and return the car's result code (``0x00`` = executed)."""
         self._drain()
         payload = frame(b"") + frame(control_body)
@@ -277,7 +283,7 @@ class _Session:
         body, _ok = await self._wait_for(CMD_CONTROL, timeout, validate=is_control_ack)
         return body[3]
 
-    async def activate_key(self, activate_body: bytes, timeout: float = _REPLY_TIMEOUT) -> bool:
+    async def activate_key(self, activate_body: bytes, timeout: float = REPLY_TIMEOUT) -> bool:
         self._drain()
         payload = frame(b"") + frame(activate_body)
         await self._client.write_gatt_char(RX, payload, response=False)
@@ -388,7 +394,7 @@ async def async_send_control(
                 raise CarLinkoBleRejected(code)
 
             _LOGGER.debug("BLE control %s executed; reading follow-up status", opcode)
-            await asyncio.sleep(_POST_CONTROL_DELAY)
+            await asyncio.sleep(POST_CONTROL_DELAY)
             try:
                 blob = await session.read_status()
                 _LOGGER.debug("BLE control %s: follow-up status read (%d bytes)", opcode, len(blob))

@@ -28,6 +28,16 @@ CONF_BLE_ADDRESS = "ble_address"
 # 0x23 reply when the T-box is in app mode; any other reply ends the telemetry read there.
 FW_LOCATION_APP_MODE = "230002"
 
+# How long to wait for the car to answer a read (0x23 / 0x24 / 0x77) or an enrol, over BLE and cloud.
+REPLY_TIMEOUT = 20
+
+# How long to wait for the car to ack a control, over BLE and cloud alike. Some controls (e.g. the
+# sunroof) only ack once the actuator stops.
+CONTROL_ACK_TIMEOUT = 20
+
+# Wait after a control before reading state back, so slow actuators (windows, sunroof) have finished.
+POST_CONTROL_DELAY = 10
+
 # How remote commands + telemetry are transported.
 CONF_TRANSPORT_MODE = "transport_mode"
 TRANSPORT_CLOUD = "cloud"  # cloud only

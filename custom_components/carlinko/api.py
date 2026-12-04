@@ -42,11 +42,13 @@ from .capabilities import (
 from .cloud import CarLinkoAuthError, CarLinkoConnectionError, CarLinkoDeviceOfflineError, CloudTransport
 from .const import (
     CMD_AC_SET_TEMPERATURE_PREFIX,
+    CONTROL_ACK_TIMEOUT,
     CONTROL_RESULT_NOT_ENROLLED,
     CONTROL_RESULT_OK,
     DEFAULT_TRANSPORT_MODE,
     DOMAIN,
     FW_LOCATION_APP_MODE,
+    POST_CONTROL_DELAY,
     TRANSPORT_BLE,
     TRANSPORT_BLE_CLOUD,
     TRANSPORT_CLOUD,
@@ -56,9 +58,6 @@ _LOGGER = logging.getLogger(__name__)
 
 # How long a status blob read back right after a control stays usable for the follow-up poll.
 _FRESH_BLOB_TTL = 20.0
-
-# Wait after a cloud control before reading state back: the POST returns on delivery, not actuation.
-_POST_CONTROL_DELAY = 2.0
 
 # Authorization sentinel used for enrol when the account has no expiry window (owner accounts).
 AUTH_OWNER = 0xFFFFFFFF
@@ -193,13 +192,15 @@ class CarLinkoClient:
             raise CarLinkoControlNoReply(f"cloud control {opcode} delivered but not confirmed by the car")
         if code != CONTROL_RESULT_OK:
             raise CarLinkoControlRejected(code)
-        await asyncio.sleep(_POST_CONTROL_DELAY)
+        await asyncio.sleep(POST_CONTROL_DELAY)
         try:
             self._stash_fresh_blob(await self._cloud.query(vehicle_id, device_sn, "77"), "cloud")
         except CarLinkoConnectionError:
             _LOGGER.debug("cloud control %s: follow-up status not captured; next poll will refresh", opcode)
 
-    async def _send_remote_command(self, vehicle_id: str, device_sn: str, opcode: str, timeout: int = 20) -> None:
+    async def _send_remote_command(
+        self, vehicle_id: str, device_sn: str, opcode: str, timeout: int = CONTROL_ACK_TIMEOUT
+    ) -> None:
         """Send a remote-control opcode over the configured transport.
 
         - ``cloud``: cloud only.
