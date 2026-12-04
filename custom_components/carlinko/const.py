@@ -25,6 +25,9 @@ CONF_VIN = "vin"
 CONF_USER_ID = "user_id"
 CONF_BLE_ADDRESS = "ble_address"
 
+# 0x23 reply when the T-box is in app mode; any other reply ends the telemetry read there.
+FW_LOCATION_APP_MODE = "230002"
+
 # How remote commands + telemetry are transported.
 CONF_TRANSPORT_MODE = "transport_mode"
 TRANSPORT_CLOUD = "cloud"  # cloud only

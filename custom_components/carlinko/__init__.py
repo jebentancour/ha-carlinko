@@ -131,7 +131,7 @@ async def _setup_ble_transport(
         addr_state["address"] = _discover_address(hass, device_sn)
         return addr_state["address"]
 
-    async def _ble_read() -> tuple[str, str, str] | None:
+    async def _ble_read() -> tuple[str, str | None, str | None] | None:
         addr = _resolve_address()
         if not addr:
             return None

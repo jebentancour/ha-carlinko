@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
-from .const import CONTROL_RESULT_NOT_ENROLLED, CONTROL_RESULT_OK, CONTROL_RESULT_REASONS
+from .const import CONTROL_RESULT_NOT_ENROLLED, CONTROL_RESULT_OK, CONTROL_RESULT_REASONS, FW_LOCATION_APP_MODE
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -327,17 +327,20 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
 
 async def async_read_telemetry(
     hass: HomeAssistant, address: str, device_sn: str
-) -> tuple[str, str, str] | None:
+) -> tuple[str, str | None, str | None] | None:
     """One telemetry read: connect, run ``0x23`` -> ``0x24`` -> ``0x77``, disconnect.
 
     Returns the three replies as hex ``(fw_location, fw_version, status)`` — the same sequence the
-    cloud runs over ``/remoteControl``. Raises :class:`CarLinkoBleUnavailable` if unreachable.
+    cloud runs over ``/remoteControl``. Outside app mode the read stops after ``0x23`` and the other
+    two are None. Raises :class:`CarLinkoBleUnavailable` if unreachable.
     """
     from bleak.exc import BleakError
 
     try:
         async with _connect(hass, address, device_sn) as session:
             r23, _ = await session.query(CMD_FW_LOCATION)
+            if r23.hex() != FW_LOCATION_APP_MODE:
+                return r23.hex(), None, None
             r24, _ = await session.query(CMD_FW_VERSION)
             blob = await session.read_status()
             return r23.hex(), r24.hex(), blob.hex()

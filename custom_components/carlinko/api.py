@@ -46,6 +46,7 @@ from .const import (
     CONTROL_RESULT_OK,
     DEFAULT_TRANSPORT_MODE,
     DOMAIN,
+    FW_LOCATION_APP_MODE,
     TRANSPORT_BLE,
     TRANSPORT_BLE_CLOUD,
     TRANSPORT_CLOUD,
@@ -95,7 +96,7 @@ class CarLinkoClient:
         transport_mode: str = DEFAULT_TRANSPORT_MODE,
         device_sn: str | None = None,
         ble_send: Callable[[str], Awaitable[str | None]] | None = None,
-        ble_read: Callable[[], Awaitable[tuple[str, str, str] | None]] | None = None,
+        ble_read: Callable[[], Awaitable[tuple[str, str | None, str | None] | None]] | None = None,
     ) -> None:
         self._cloud = CloudTransport(session, email, password, region, time_zone)
         self._transport_mode = transport_mode
@@ -116,7 +117,7 @@ class CarLinkoClient:
     def set_ble_transport(
         self,
         ble_send: Callable[[str], Awaitable[str | None]] | None,
-        ble_read: Callable[[], Awaitable[tuple[str, str, str] | None]] | None,
+        ble_read: Callable[[], Awaitable[tuple[str, str | None, str | None] | None]] | None,
     ) -> None:
         """Wire the BLE transport callables (built in __init__.py, which has the hass/bleak context)."""
         self._ble_send = ble_send
@@ -330,7 +331,7 @@ class CarLinkoClient:
         (cached), and ``0x77`` is the status blob, validated before decoding (same body as the BLE
         path, no 55AA/CRC wrapper on the cloud side).
         """
-        if r23 != "230002":
+        if r23 != FW_LOCATION_APP_MODE:
             return None
         if not r77:
             return None
@@ -365,6 +366,8 @@ class CarLinkoClient:
             return None
         try:
             r23 = await self._cloud.query(vehicle_id, self._device_sn, "23")
+            if r23 != FW_LOCATION_APP_MODE:
+                return self._decode_candidate(r23, None, None, "cloud")
             r24 = await self._cloud.query(vehicle_id, self._device_sn, "24")
             r77 = await self._cloud.query(vehicle_id, self._device_sn, "77")
         except CarLinkoDeviceOfflineError:
