@@ -39,7 +39,13 @@ from .capabilities import (
     VehicleInfo,
     parse_vehicle_control_config,
 )
-from .cloud import CarLinkoAuthError, CarLinkoConnectionError, CarLinkoDeviceOfflineError, CloudTransport
+from .cloud import (
+    CarLinkoAuthError,
+    CarLinkoCommandError,
+    CarLinkoConnectionError,
+    CarLinkoDeviceOfflineError,
+    CloudTransport,
+)
 from .const import (
     CMD_AC_SET_TEMPERATURE_PREFIX,
     CONTROL_RESULT_NOT_ENROLLED,
@@ -380,9 +386,10 @@ class CarLinkoClient:
             r23 = await self._cloud.query(vehicle_id, self._device_sn, "23")
             r24 = await self._cloud.query(vehicle_id, self._device_sn, "24")
             r77 = await self._cloud.query(vehicle_id, self._device_sn, "77")
-        except CarLinkoDeviceOfflineError:
-            # The T-box has no cellular link: no candidate, but not a failure — the coordinator keeps
-            # the last-known values and flags the car offline.
+        except (CarLinkoDeviceOfflineError, CarLinkoCommandError):
+            # The service replied but didn't deliver vehicle telemetry. Keep the integration
+            # loaded so BLE or a later cloud update can provide a candidate.
+            _LOGGER.debug("CarLinko rejected a cloud telemetry read")
             return None
         except CarLinkoConnectionError:
             if self._ble_read is not None:

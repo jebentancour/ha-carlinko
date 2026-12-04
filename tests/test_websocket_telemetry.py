@@ -17,7 +17,8 @@ from yarl import URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import frame as ha_frame
 
-from custom_components.carlinko.cloud import CarLinkoConnectionError, CloudTransport
+from custom_components.carlinko.api import CarLinkoClient
+from custom_components.carlinko.cloud import CarLinkoCommandError, CarLinkoConnectionError, CloudTransport
 from custom_components.carlinko.coordinator import CarLinkoCoordinator
 from custom_components.carlinko.websocket import TelemetryStream
 
@@ -78,6 +79,15 @@ class WebSocketTransportTests(unittest.IsolatedAsyncioTestCase):
             await TelemetryStream(cloud, "vehicle", "serial").listen(Mock())
         socket.close.assert_awaited_once()
         socket.send_json.assert_not_called()
+
+    async def test_rejected_https_read_yields_no_candidate(self):
+        client = CarLinkoClient(Mock(), "", "", "saf", "UTC", device_sn="serial")
+        client._cloud.query = AsyncMock(side_effect=CarLinkoCommandError("控车失败"))
+        self.assertIsNone(await client._cloud_state_candidate("vehicle"))
+
+        client._cloud.query.side_effect = CarLinkoConnectionError("connection failed")
+        with self.assertRaises(CarLinkoConnectionError):
+            await client._cloud_state_candidate("vehicle")
 
     async def test_token_refresh_is_shared_by_concurrent_requests(self):
         cloud = CloudTransport(Mock(), "", "", "saf", "UTC")
