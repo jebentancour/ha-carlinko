@@ -84,6 +84,12 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Older than what we already have (a stale cloud reply after driving out of BLE range),
             # or an implausibly large jump (a corrupt frame that slipped through): hold the last
             # values instead of jumping, and don't let the bad odometer poison the gate.
+            _LOGGER.debug(
+                "Telemetry held: odometer %s km (%s) vs last accepted %s km",
+                odometer,
+                state.get("source"),
+                self._last_odometer,
+            )
             held = dict(self.data) if self.data else {}
             held["online"] = True
             held["ble_present"] = ble_present

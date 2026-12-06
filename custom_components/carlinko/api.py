@@ -28,6 +28,7 @@ from .ble import (
     CarLinkoBleUnavailable,
     CarLinkoControlNoReply,
     CarLinkoControlRejected,
+    code_hex,
     control_result_code,
     encrypt_activate_key,
     encrypt_control,
@@ -56,6 +57,9 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Source tag -> name used in log messages.
+_LABEL = {"ble": "BLE", "cloud": "Cloud"}
 
 # How long a status blob read back right after a control stays usable for the follow-up poll.
 _FRESH_BLOB_TTL = 20.0
@@ -178,26 +182,32 @@ class CarLinkoClient:
             raise CarLinkoConnectionError("cloud control unavailable: missing VIN/userId")
         control = encrypt_control(opcode, self._vin, self._user_id)
         code = control_result_code(await self._cloud_post(vehicle_id, device_sn, control, timeout))
-        _LOGGER.debug("cloud control %s: car result code=%s", opcode, code)
+        _LOGGER.debug("Cloud control %s: car ack code=%s", opcode, code_hex(code))
 
         if code == CONTROL_RESULT_NOT_ENROLLED:
             remaining = await self.auth_remaining(vehicle_id)
-            _LOGGER.debug("cloud control %s: not enrolled, enrolling (remaining=%s)", opcode, remaining)
+            _LOGGER.debug("Cloud control %s: not enrolled, enrolling (remaining=%s)", opcode, remaining)
             if remaining is not None:
                 enrol = encrypt_activate_key(self._vin, self._user_id, remaining)
                 if enrol_accepted(await self._cloud_post(vehicle_id, device_sn, enrol, timeout)):
                     code = control_result_code(await self._cloud_post(vehicle_id, device_sn, control, timeout))
-                    _LOGGER.debug("cloud control %s: car result after enrol code=%s", opcode, code)
+                    _LOGGER.debug("Cloud control %s: car ack after enrol code=%s", opcode, code_hex(code))
 
         if code is None:
             raise CarLinkoControlNoReply(f"cloud control {opcode} delivered but not confirmed by the car")
         if code != CONTROL_RESULT_OK:
             raise CarLinkoControlRejected(code)
+        _LOGGER.debug("Cloud control %s: executed; reading follow-up status", opcode)
         await asyncio.sleep(POST_CONTROL_DELAY)
         try:
-            self._stash_fresh_blob(await self._cloud.query(vehicle_id, device_sn, "77"), "cloud")
+            blob = await self._cloud.query(vehicle_id, device_sn, "77")
         except CarLinkoConnectionError:
-            _LOGGER.debug("cloud control %s: follow-up status not captured; next poll will refresh", opcode)
+            blob = None
+        if blob:
+            _LOGGER.debug("Cloud control %s: follow-up status read (%d bytes)", opcode, len(blob) // 2)
+            self._stash_fresh_blob(blob, "cloud")
+        else:
+            _LOGGER.debug("Cloud control %s: follow-up status not captured; next poll will refresh", opcode)
 
     async def _send_remote_command(
         self, vehicle_id: str, device_sn: str, opcode: str, timeout: int = CONTROL_ACK_TIMEOUT
@@ -209,18 +219,17 @@ class CarLinkoClient:
         - ``ble``: BLE only (no cloud fallback — for when the cloud account is not enabled).
         """
         mode = self._transport_mode
-        _LOGGER.debug("remote command %s via transport %s", opcode, mode)
+        _LOGGER.debug("Control %s: transport mode %s", opcode, mode)
 
         if mode in (TRANSPORT_BLE, TRANSPORT_BLE_CLOUD) and self._ble_send is not None:
             try:
                 self._stash_fresh_blob(await self._ble_send(opcode), "ble")
-                _LOGGER.debug("remote command %s sent over BLE", opcode)
                 return
             except CarLinkoBleUnavailable as err:
                 if mode == TRANSPORT_BLE:
-                    _LOGGER.debug("remote command %s: BLE unavailable (%s); BLE-only, no fallback", opcode, err)
+                    _LOGGER.debug("BLE control %s: unavailable (%s); BLE-only mode, no fallback", opcode, err)
                     raise
-                _LOGGER.debug("remote command %s: BLE unavailable (%s); falling back to cloud", opcode, err)
+                _LOGGER.debug("BLE control %s: unavailable (%s); falling back to cloud", opcode, err)
                 await self._cloud_control(vehicle_id, device_sn, opcode, timeout)
                 return
 
@@ -241,7 +250,7 @@ class CarLinkoClient:
             CarLinkoControlNoReply,
             CarLinkoControlRejected,
         ) as err:
-            _LOGGER.debug("remote command %s failed: %s", opcode, err)
+            _LOGGER.debug("Control %s failed: %s", opcode, err)
             raise _control_error(err) from err
 
     async def send_control(self, vehicle_id: str, device_sn: str, opcode: str) -> None:
@@ -334,9 +343,9 @@ class CarLinkoClient:
         path, no 55AA/CRC wrapper on the cloud side).
         """
         if r23 != FW_LOCATION_APP_MODE:
-            _LOGGER.debug("%s telemetry: not in app mode (23=%s), read stopped", source, r23)
+            _LOGGER.debug("%s telemetry: not in app mode (23=%s); read stopped", _LABEL[source], r23)
             return None
-        _LOGGER.debug("%s telemetry: 77=%s", source, r77)
+        _LOGGER.debug("%s telemetry: 77=%s", _LABEL[source], r77)
         if not r77:
             return None
         try:
@@ -349,6 +358,7 @@ class CarLinkoClient:
         if not data or not is_plausible(data):
             # A corrupt / misaligned frame: drop it so it never reaches the sensors or poisons the
             # odometer freshness gate.
+            _LOGGER.debug("%s telemetry: implausible status; dropped", _LABEL[source])
             return None
         fw = parse_fw_version(bytes.fromhex(r24)) if r24 else None
         if fw:
@@ -377,16 +387,18 @@ class CarLinkoClient:
         except CarLinkoDeviceOfflineError:
             # The T-box has no cellular link: no state, but not a failure — the coordinator keeps
             # the last-known values and flags the car offline.
+            _LOGGER.debug("Cloud telemetry: device offline")
             return None
-        except CarLinkoConnectionError:
+        except CarLinkoConnectionError as err:
             if self._ble_read is not None:
+                _LOGGER.debug("Cloud telemetry: unreachable (%s)", err)
                 return None
             raise
         return self._decode_candidate(r23, r24, r77, "cloud")
 
     def _decode_fresh_blob(self, blob: str, source: str) -> dict[str, Any] | None:
         """Decode a status blob a just-completed control read back (last-known firmware, no app gate)."""
-        _LOGGER.debug("%s telemetry after control: 77=%s", source, blob)
+        _LOGGER.debug("%s telemetry after control: 77=%s", _LABEL[source], blob)
         try:
             raw = bytes.fromhex(blob)
         except ValueError:
@@ -395,6 +407,7 @@ class CarLinkoClient:
             return None
         data = decode_blob(blob, self._control_config)
         if not data or not is_plausible(data):
+            _LOGGER.debug("%s telemetry after control: implausible status; dropped", _LABEL[source])
             return None
         data.update(decode_control_config(self._control_config))
         data["fw_version"] = self._last_fw
@@ -410,14 +423,16 @@ class CarLinkoClient:
             return None
         try:
             replies = await self._ble_read()
-        except CarLinkoBleError:
+        except CarLinkoBleError as err:
+            _LOGGER.debug("BLE telemetry: unavailable (%s)", err)
             return None
         except Exception:
             # BLE is best-effort: a stray bleak/proxy error must not fail the whole update, so the
             # cloud fallback and the last-known values survive it.
-            _LOGGER.warning("CarLinko BLE telemetry read failed; skipping BLE this cycle", exc_info=True)
+            _LOGGER.warning("BLE telemetry: read failed unexpectedly", exc_info=True)
             return None
         if not replies:
+            _LOGGER.debug("BLE telemetry: car not discovered")
             return None
         r23, r24, r77 = replies
         return self._decode_candidate(r23, r24, r77, "ble")

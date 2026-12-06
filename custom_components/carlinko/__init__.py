@@ -104,7 +104,7 @@ async def _resolve_identity(
 
     if not (vin and user_id):
         _LOGGER.warning(
-            "CarLinko VIN/userId could not be resolved and controls need both; "
+            "VIN/userId could not be resolved and controls need both; "
             "controls will fail until the next reload"
         )
     return vin or None, user_id or None

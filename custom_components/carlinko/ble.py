@@ -116,7 +116,7 @@ class CarLinkoControlRejected(Exception):
     def __init__(self, code: int | None) -> None:
         self.code = code
         self.reason = None if code is None else CONTROL_RESULT_REASONS.get(code)
-        super().__init__(f"car refused control (code={_code_hex(code)}): {self.reason or 'unknown reason'}")
+        super().__init__(f"car refused control (code={code_hex(code)}): {self.reason or 'unknown reason'}")
 
 
 class CarLinkoControlNoReply(Exception):
@@ -133,7 +133,7 @@ class CarLinkoBleRejected(CarLinkoBleError, CarLinkoControlRejected):
 # ---- pure protocol helpers (no HA / bleak) ----
 
 
-def _code_hex(code: int | None) -> str:
+def code_hex(code: int | None) -> str:
     return "None" if code is None else f"0x{code:02x}"
 
 
@@ -379,7 +379,7 @@ async def async_send_control(
             control = encrypt_control(opcode, vin, user_id)
             sent = True
             code = await session.send_control(control)
-            _LOGGER.debug("BLE control %s: car ack code=%s", opcode, _code_hex(code))
+            _LOGGER.debug("BLE control %s: car ack code=%s", opcode, code_hex(code))
 
             if code == CONTROL_RESULT_NOT_ENROLLED and get_remaining is not None:
                 remaining = await get_remaining()
@@ -388,12 +388,12 @@ async def async_send_control(
                     encrypt_activate_key(vin, user_id, remaining)
                 ):
                     code = await session.send_control(control)
-                    _LOGGER.debug("BLE control %s: car ack after enrol code=%s", opcode, _code_hex(code))
+                    _LOGGER.debug("BLE control %s: car ack after enrol code=%s", opcode, code_hex(code))
 
             if code != CONTROL_RESULT_OK:
                 raise CarLinkoBleRejected(code)
 
-            _LOGGER.debug("BLE control %s executed; reading follow-up status", opcode)
+            _LOGGER.debug("BLE control %s: executed; reading follow-up status", opcode)
             await asyncio.sleep(POST_CONTROL_DELAY)
             try:
                 blob = await session.read_status()

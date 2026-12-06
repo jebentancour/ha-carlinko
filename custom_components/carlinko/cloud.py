@@ -223,4 +223,5 @@ def _reply_hex(resp: dict[str, Any]) -> str | None:
     if not isinstance(reply, str) or "__" not in reply:
         return None
     # The hex payload never contains "__"; take whatever follows the last one.
-    return reply.rsplit("__", 1)[1] or None
+    # Lowercased so it reads (and logs) exactly like a BLE reply.
+    return reply.rsplit("__", 1)[1].lower() or None
