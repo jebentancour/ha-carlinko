@@ -179,9 +179,9 @@ class SendControlOutcome(unittest.TestCase):
             bleak_exc.BleakError = type("BleakError", (Exception,), {})
             sys.modules.setdefault("bleak", types.ModuleType("bleak"))
             sys.modules["bleak.exc"] = bleak_exc
-        self._saved = (ble._connect, ble.encrypt_control, ble._POST_CONTROL_DELAY)
+        self._saved = (ble._connect, ble.encrypt_control, ble.POST_CONTROL_DELAY)
         ble.encrypt_control = lambda opcode, vin, user_id: bytes.fromhex(opcode)
-        ble._POST_CONTROL_DELAY = 0
+        ble.POST_CONTROL_DELAY = 0
         self.session = None
         self.connect_error = None
 
@@ -194,7 +194,7 @@ class SendControlOutcome(unittest.TestCase):
         ble._connect = fake_connect
 
     def tearDown(self):
-        ble._connect, ble.encrypt_control, ble._POST_CONTROL_DELAY = self._saved
+        ble._connect, ble.encrypt_control, ble.POST_CONTROL_DELAY = self._saved
 
     def _send(self):
         return asyncio.run(ble.async_send_control(None, "addr", "sn", "VIN", "1", "740600"))
