@@ -7,7 +7,8 @@ The heavy lifting lives in the layers this ties together:
 - :mod:`.blob` — decoding the status blob (identical from either pipe).
 - :mod:`.capabilities` — per-model metadata and capability flags from `/user/vehicle`.
 
-This module only decides *which pipe* carries a command or telemetry read and merges the results.
+This module only decides *which pipe* carries a command or telemetry read: BLE first when both are
+enabled, the cloud only when BLE can't serve it.
 """
 from __future__ import annotations
 
@@ -361,9 +362,9 @@ class CarLinkoClient:
         """Decoded cloud telemetry for this cycle, tagged source='cloud'. None if unreachable/offline.
 
         Runs the same 23 -> 24 -> 77 sequence as BLE over ``/remoteControl`` (the cloud echoes each
-        reply in ``data`` as ``deviceSn__<hex>``). Network/offline errors are swallowed only when BLE
-        can still contribute; with no BLE source they propagate so the coordinator surfaces
-        UpdateFailed. Auth errors always propagate.
+        reply in ``data`` as ``deviceSn__<hex>``). Network errors are swallowed only when BLE is
+        configured (BLE already had its turn this cycle); with no BLE source they propagate so the
+        coordinator surfaces UpdateFailed. Auth errors always propagate.
         """
         if not self._device_sn:
             return None
@@ -374,7 +375,7 @@ class CarLinkoClient:
             r24 = await self._cloud.query(vehicle_id, self._device_sn, "24")
             r77 = await self._cloud.query(vehicle_id, self._device_sn, "77")
         except CarLinkoDeviceOfflineError:
-            # The T-box has no cellular link: no candidate, but not a failure — the coordinator keeps
+            # The T-box has no cellular link: no state, but not a failure — the coordinator keeps
             # the last-known values and flags the car offline.
             return None
         except CarLinkoConnectionError:
@@ -413,7 +414,7 @@ class CarLinkoClient:
             return None
         except Exception:
             # BLE is best-effort: a stray bleak/proxy error must not fail the whole update, so the
-            # cloud candidate and the last-known values survive it.
+            # cloud fallback and the last-known values survive it.
             _LOGGER.warning("CarLinko BLE telemetry read failed; skipping BLE this cycle", exc_info=True)
             return None
         if not replies:
@@ -421,17 +422,17 @@ class CarLinkoClient:
         r23, r24, r77 = replies
         return self._decode_candidate(r23, r24, r77, "ble")
 
-    # ---- combined poll, one update cycle ----
+    # ---- one update cycle ----
 
-    async def poll_telemetry(self, vehicle_id: str) -> list[dict[str, Any]]:
-        """Poll one cycle; return a decoded state per reachable source (empty if none reached).
+    async def poll_telemetry(self, vehicle_id: str) -> dict[str, Any] | None:
+        """Poll one cycle; return the decoded state, or None if no source answered.
 
         The per-model control config lives on `/user/vehicle`, which answers even while the car
         has no signal, so fetch (and cache) it first. That way capability flags are available
-        even when only BLE responds, and the coordinator can gate the candidates by odometer.
+        even when only BLE responds.
 
-        Which sources this polls depends on the mode: ``cloud`` reads cloud only, ``ble`` reads
-        BLE only, and ``ble_cloud`` reads both with BLE first (so a tie prefers the local source).
+        ``cloud`` reads cloud only and ``ble`` BLE only. ``ble_cloud`` reads BLE first and asks the
+        cloud only when BLE gave no usable state, so each cycle makes a single read.
         """
         await self.get_vehicle_control_config(vehicle_id)
         # A control just read state back: that is this cycle's state, so use it and skip a re-read
@@ -440,21 +441,12 @@ class CarLinkoClient:
         if fresh is not None:
             state = self._decode_fresh_blob(*fresh)
             if state is not None:
-                return [state]
+                return state
         mode = self._transport_mode
-        if mode == TRANSPORT_CLOUD:
-            order: tuple[str, ...] = ("cloud",)
-        elif mode == TRANSPORT_BLE:
-            order = ("ble",)
-        else:  # ble_cloud: BLE first so a tie prefers the local source.
-            order = ("ble", "cloud")
-        candidates: list[dict[str, Any]] = []
-        for source in order:
-            state = (
-                await self._ble_state_candidate(vehicle_id)
-                if source == "ble"
-                else await self._cloud_state_candidate(vehicle_id)
-            )
-            if state is not None:
-                candidates.append(state)
-        return candidates
+        if mode != TRANSPORT_CLOUD:
+            state = await self._ble_state_candidate(vehicle_id)
+            if state is not None or mode == TRANSPORT_BLE:
+                return state
+            if self._ble_read is not None:
+                _LOGGER.debug("BLE telemetry: no usable state; falling back to cloud")
+        return await self._cloud_state_candidate(vehicle_id)

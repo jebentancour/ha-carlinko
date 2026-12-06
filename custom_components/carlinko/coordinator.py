@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator: polls CarLinko telemetry (cloud and/or BLE) with an odometer freshness gate."""
+"""DataUpdateCoordinator: polls CarLinko telemetry (BLE first, then cloud) with an odometer freshness gate."""
 from __future__ import annotations
 
 import logging
@@ -30,7 +30,7 @@ MAX_ODOMETER_JUMP_KM = 5000
 
 
 class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Merges cloud + BLE telemetry each cycle, keeping only states no older than the last accepted."""
+    """Polls telemetry each cycle, keeping only states no older than the last accepted."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: CarLinkoClient) -> None:
         self.client = client
@@ -54,7 +54,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            candidates = await self.client.poll_telemetry(self.vehicle_id)
+            state = await self.client.poll_telemetry(self.vehicle_id)
         except CarLinkoAuthError as err:
             raise ConfigEntryAuthFailed(f"CarLinko login rejected: {err}") from err
         except CarLinkoConnectionError as err:
@@ -62,7 +62,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         ble_present = self._ble_present()
 
-        if not candidates:
+        if state is None:
             # No source responded: keep last-known values, just flag the car offline.
             previous = dict(self.data) if self.data else {}
             # Capability flags come from /user/vehicle, which answers even while the car is offline;
@@ -76,9 +76,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous["ble_present"] = ble_present
             return previous
 
-        # Freshest candidate this cycle; on an odometer tie prefer BLE (the more local source).
-        best = max(candidates, key=lambda c: ((c.get("odometer_km") or -1), c.get("source") == "ble"))
-        odometer = best.get("odometer_km")
+        odometer = state.get("odometer_km")
 
         if odometer is not None and self._last_odometer is not None and (
             odometer < self._last_odometer or odometer > self._last_odometer + MAX_ODOMETER_JUMP_KM
@@ -93,7 +91,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if odometer is not None:
             self._last_odometer = odometer
-        best["online"] = True
-        best["data_source"] = best.get("source")
-        best["ble_present"] = ble_present
-        return best
+        state["online"] = True
+        state["data_source"] = state.get("source")
+        state["ble_present"] = ble_present
+        return state
