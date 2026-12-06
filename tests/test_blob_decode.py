@@ -53,6 +53,30 @@ class BlobDecode(unittest.TestCase):
         self.assertEqual(self.d["charging_connector"], "disconnected")
         self.assertEqual(self.d["wltp_range_km"], 300)
 
+    def test_window_states(self):
+        def with_windows(b8: int, b11: int = 0x7F) -> dict:
+            raw = bytearray.fromhex(STATUS)
+            raw[8], raw[11] = b8, b11
+            return blob.decode_blob(raw.hex())
+
+        d = with_windows(0b01_10_00_00)
+        self.assertEqual(
+            [d["window_front_left"], d["window_front_right"], d["window_rear_left"], d["window_rear_right"]],
+            ["open", "vent", "closed", "closed"],
+        )
+        self.assertEqual(d["windows"], "open")
+        self.assertEqual(with_windows(0x00)["windows"], "closed")
+        self.assertEqual(with_windows(0xAA)["windows"], "vent")
+        self.assertEqual(with_windows(0x55)["windows"], "open")
+
+    def test_binary_window_formula(self):
+        raw = bytearray.fromhex(STATUS)
+        raw[8], raw[11] = 0b10_00_00_00, 0xFF
+        d = blob.decode_blob(raw.hex())
+        self.assertEqual(d["window_front_left"], "open")
+        self.assertEqual(d["window_front_right"], "closed")
+        self.assertEqual(d["windows"], "open")
+
     def test_short_blob_returns_empty(self):
         self.assertEqual(blob.decode_blob("7700"), {})
 

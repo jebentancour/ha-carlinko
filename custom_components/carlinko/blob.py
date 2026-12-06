@@ -26,6 +26,10 @@ SEAT_LEVELS: dict[int, str] = {0: "off", 1: "low", 2: "medium", 3: "high"}
 SUNROOF_STATES: dict[int, str] = {0x00: "closed", 0x08: "open", 0x0B: "tilted"}
 
 WINDOW_STATES: dict[int, str] = {0b00: "closed", 0b01: "open", 0b10: "vent"}
+# Byte 11 bit 7 set: windows report only closed / open, with no vent state.
+WINDOW_BINARY_FLAG = 0x80
+# The "open" bit of every 2-bit window field in byte 8.
+WINDOW_OPEN_BITS = 0x55
 
 AC_LEVELS: dict[int, str] = {0: "low", 2: "high"}
 
@@ -102,10 +106,24 @@ def decode_blob(hexstr: str, control_config: VehicleControlConfig | None = None)
     d["liftgate_open"] = bool(b[4])
     d["ignition_on"] = bool(b[5])
     windows = b[8]
-    d["window_front_left"] = WINDOW_STATES.get((windows >> 6) & 0b11, "open")
-    d["window_front_right"] = WINDOW_STATES.get((windows >> 4) & 0b11, "open")
-    d["window_rear_left"] = WINDOW_STATES.get((windows >> 2) & 0b11, "open")
-    d["window_rear_right"] = WINDOW_STATES.get(windows & 0b11, "open")
+    binary_windows = bool(b[11] & WINDOW_BINARY_FLAG)
+
+    def _window(bits: int) -> str:
+        if binary_windows:
+            return "open" if bits else "closed"
+        return WINDOW_STATES.get(bits, "open")
+
+    d["window_front_left"] = _window((windows >> 6) & 0b11)
+    d["window_front_right"] = _window((windows >> 4) & 0b11)
+    d["window_rear_left"] = _window((windows >> 2) & 0b11)
+    d["window_rear_right"] = _window(windows & 0b11)
+    # All four as one: closed only if every window is, open if any is, otherwise vented.
+    if not windows:
+        d["windows"] = "closed"
+    elif binary_windows or windows & WINDOW_OPEN_BITS:
+        d["windows"] = "open"
+    else:
+        d["windows"] = "vent"
     d["sunroof_state"] = SUNROOF_STATES.get(b[9], "open" if b[9] else "closed")
     d["volt12"] = round(int.from_bytes(b[12:14], "big") * 0.01, 2)
     d["speed_kmh"] = round(int.from_bytes(b[14:16], "big") / 16.0, 1)
