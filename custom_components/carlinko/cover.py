@@ -11,6 +11,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -26,11 +27,13 @@ from .const import (
     CMD_WINDOWS_CLOSE,
     CMD_WINDOWS_OPEN,
     CMD_WINDOWS_VENT,
+    CONF_COMBINE_WINDOWS,
     CONF_DEVICE_SN,
     CONF_VEHICLE_BRAND,
     CONF_VEHICLE_ID,
     CONF_VEHICLE_MODEL,
     CONF_VEHICLE_PLATE,
+    DEFAULT_COMBINE_WINDOWS,
     DOMAIN,
 )
 from .coordinator import CarLinkoCoordinator
@@ -40,13 +43,10 @@ VENT_POSITION = 10
 # Highest requested position that maps to vent / tilt; anything above opens fully.
 VENT_MAX_POSITION = 50
 
-# (unique-id suffix, telemetry key) per window.
-_WINDOWS: tuple[tuple[str, str], ...] = (
-    ("front_left", "window_front_left"),
-    ("front_right", "window_front_right"),
-    ("rear_left", "window_rear_left"),
-    ("rear_right", "window_rear_right"),
-)
+# Telemetry key (also the translation key and unique-id suffix) per window.
+WINDOW_KEYS: tuple[str, ...] = ("window_front_left", "window_front_right", "window_rear_left", "window_rear_right")
+# The four windows combined into one.
+WINDOWS_KEY = "windows"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -59,8 +59,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entities.append(CarLinkoSunroofCover(coordinator, entry))
     if data.get("control_roof_sunshade"):
         entities.append(CarLinkoSunshadeCover(coordinator, entry))
+    combine = entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
     if data.get("control_windows_open") or data.get("control_windows_close"):
-        entities += [CarLinkoWindowCover(coordinator, entry, position, key) for position, key in _WINDOWS]
+        keys = (WINDOWS_KEY,) if combine else WINDOW_KEYS
+        entities += [CarLinkoWindowCover(coordinator, entry, key) for key in keys]
+    # Drop the covers left over from the other window layout.
+    registry = er.async_get(hass)
+    vehicle_id = entry.data[CONF_VEHICLE_ID]
+    for key in WINDOW_KEYS if combine else (WINDOWS_KEY,):
+        if entity_id := registry.async_get_entity_id("cover", DOMAIN, f"{vehicle_id}_{key}"):
+            registry.async_remove(entity_id)
     async_add_entities(entities)
 
 
@@ -220,17 +228,17 @@ class CarLinkoSunshadeCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity)
 
 
 class CarLinkoWindowCover(CoordinatorEntity[CarLinkoCoordinator], CoverEntity):
-    """One window's state. Commands are all-windows: controlling any one moves all four."""
+    """One window's state, or all four combined. Commands always move all four windows."""
 
     _attr_has_entity_name = True
     _attr_device_class = CoverDeviceClass.WINDOW
 
-    def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry, position: str, data_key: str) -> None:
+    def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry, data_key: str) -> None:
         super().__init__(coordinator)
         self._entry = entry
         self._data_key = data_key
-        self._attr_translation_key = f"window_{position}"
-        self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_window_{position}"
+        self._attr_translation_key = data_key
+        self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_{data_key}"
         data = coordinator.data or {}
         self._vent = bool(data.get("control_windows_vent"))
         features = CoverEntityFeature(0)

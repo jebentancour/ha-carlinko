@@ -64,10 +64,12 @@
       "init": {
         "data": {
           "scan_interval": "Poll interval (seconds)",
-          "transport_mode": "Transport"
+          "transport_mode": "Transport",
+          "combine_windows": "Combine windows into one entity"
         },
         "data_description": {
-          "transport_mode": "Cloud only uses the CarLinko cloud. Bluetooth and cloud uses Bluetooth when the vehicle is in range of a Home Assistant Bluetooth adapter and falls back to the cloud when it is out of range. Bluetooth only never uses the cloud — for when the cloud account is not enabled. Sensors never go backwards: a reading is only accepted if its odometer is at least the last one seen."
+          "transport_mode": "Cloud only uses the CarLinko cloud. Bluetooth and cloud uses Bluetooth when the vehicle is in range of a Home Assistant Bluetooth adapter and falls back to the cloud when it is out of range. Bluetooth only never uses the cloud — for when the cloud account is not enabled. Sensors never go backwards: a reading is only accepted if its odometer is at least the last one seen.",
+          "combine_windows": "Show the four windows as a single Windows entity: closed only when all four are closed, open when any is open, and vented otherwise. Each window then gets its own read-only sensor. The commands always move all four windows."
         }
       }
     }
@@ -139,7 +141,11 @@
       "ignition": { "name": "Ignition" },
       "charging": { "name": "Charging" },
       "ac_compressor": { "name": "A/C Compressor" },
-      "tyre_warning": { "name": "Tyre Warning" }
+      "tyre_warning": { "name": "Tyre Warning" },
+      "window_front_left": { "name": "Window Front Left" },
+      "window_front_right": { "name": "Window Front Right" },
+      "window_rear_left": { "name": "Window Rear Left" },
+      "window_rear_right": { "name": "Window Rear Right" }
     },
     "image": {
       "front": { "name": "Front" },
@@ -160,7 +166,8 @@
       "window_front_left": { "name": "Window Front Left" },
       "window_front_right": { "name": "Window Front Right" },
       "window_rear_left": { "name": "Window Rear Left" },
-      "window_rear_right": { "name": "Window Rear Right" }
+      "window_rear_right": { "name": "Window Rear Right" },
+      "windows": { "name": "Windows" }
     },
     "select": {
       "ac_level": { "name": "A/C Level", "state": { "low": "Low", "high": "High" } }

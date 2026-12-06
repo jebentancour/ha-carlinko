@@ -27,6 +27,7 @@ from .cloud import (
 )
 from .const import (
     CONF_BLE_ADDRESS,
+    CONF_COMBINE_WINDOWS,
     CONF_DEVICE_SN,
     CONF_REGION,
     CONF_SCAN_INTERVAL,
@@ -40,6 +41,7 @@ from .const import (
     CONF_VEHICLE_MODEL,
     CONF_VEHICLE_PLATE,
     CONF_VIN,
+    DEFAULT_COMBINE_WINDOWS,
     DEFAULT_REGION,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TRANSPORT_MODE,
@@ -212,6 +214,7 @@ class CarLinkoOptionsFlow(OptionsFlow):
 
         current_scan = self._entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         current_transport = self._entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
+        current_combine = self._entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
         schema = vol.Schema(
             {
                 vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
@@ -224,6 +227,7 @@ class CarLinkoOptionsFlow(OptionsFlow):
                         translation_key="transport_mode",
                     )
                 ),
+                vol.Required(CONF_COMBINE_WINDOWS, default=current_combine): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

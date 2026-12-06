@@ -18,6 +18,9 @@
       },
       "window_rear_right": {
         "default": "mdi:car-door"
+      },
+      "windows": {
+        "default": "mdi:car-door"
       }
     }
   }

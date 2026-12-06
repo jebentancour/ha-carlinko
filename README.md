@@ -132,7 +132,9 @@ absent.
   within a few seconds. If the car refuses a command, you get an error with the reason.
 - **Windows:** the car only supports opening, closing or venting all windows at once. There's
   one entity per window so each can show its own state, but controlling any of them moves
-  all four.
+  all four. The *Combine windows into one entity* option replaces them with a single Windows
+  cover (closed only when all four are closed, open when any is open, vented otherwise) plus a
+  read-only sensor per window.
 - **Vent and tilt:** windows and sunroof report position 0 when closed, 10 when vented or
   tilted, and 100 when open. Setting a position from 1 to 50 vents (or tilts), above 50 opens.
 - **A/C:** the `climate` entity offers *Off*, *Auto*, and — where the car supports them —

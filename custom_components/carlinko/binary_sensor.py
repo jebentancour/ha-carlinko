@@ -13,23 +13,27 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .capabilities import TPMS_INDIRECT
 from .const import (
+    CONF_COMBINE_WINDOWS,
     CONF_DEVICE_SN,
     CONF_TRANSPORT_MODE,
     CONF_VEHICLE_BRAND,
     CONF_VEHICLE_ID,
     CONF_VEHICLE_MODEL,
     CONF_VEHICLE_PLATE,
+    DEFAULT_COMBINE_WINDOWS,
     DEFAULT_TRANSPORT_MODE,
     DOMAIN,
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
+from .cover import WINDOW_KEYS
 
 
 def _tyre_warning(states: list[str | None] | None) -> bool | None:
@@ -101,6 +105,22 @@ BINARY_SENSORS: tuple[CarLinkoBinarySensorDescription, ...] = (
 )
 
 
+def _window_open(state: str | None) -> bool | None:
+    return None if state is None else state != "closed"
+
+
+# Per-window state, used when the windows are combined into a single cover.
+WINDOW_SENSORS: tuple[CarLinkoBinarySensorDescription, ...] = tuple(
+    CarLinkoBinarySensorDescription(
+        key=key,
+        translation_key=key,
+        device_class=BinarySensorDeviceClass.WINDOW,
+        value_fn=lambda d, key=key: _window_open(d.get(key)),
+    )
+    for key in WINDOW_KEYS
+)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: CarLinkoCoordinator = hass.data[DOMAIN][entry.entry_id]
     data = coordinator.data or {}
@@ -110,6 +130,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         for desc in BINARY_SENSORS
         if desc.enabled_if is None or desc.enabled_if(data)
     ]
+    vehicle_id = entry.data[CONF_VEHICLE_ID]
+    registry = er.async_get(hass)
+    if entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS):
+        entities += [CarLinkoBinarySensor(coordinator, entry, desc) for desc in WINDOW_SENSORS]
+    else:
+        # Per-window covers carry the state: drop the sensors left over from the combined layout.
+        for desc in WINDOW_SENSORS:
+            if entity_id := registry.async_get_entity_id("binary_sensor", DOMAIN, f"{vehicle_id}_{desc.key}"):
+                registry.async_remove(entity_id)
     # "At home" presence = car in BLE range; only when BLE is enabled.
     if entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE) != TRANSPORT_CLOUD:
         entities.append(CarLinkoPresenceSensor(coordinator, entry))

@@ -64,10 +64,12 @@
       "init": {
         "data": {
           "scan_interval": "Intervalo de consulta (segundos)",
-          "transport_mode": "Transporte"
+          "transport_mode": "Transporte",
+          "combine_windows": "Combinar ventanas en una sola entidad"
         },
         "data_description": {
-          "transport_mode": "Solo nube usa la nube de CarLinko. Bluetooth y nube usa Bluetooth cuando el vehículo está en rango de un adaptador Bluetooth de Home Assistant y recurre a la nube cuando está fuera de rango. Solo Bluetooth nunca usa la nube — para cuando la cuenta de nube no está habilitada. Los sensores no retroceden: un dato se acepta solo si su odómetro es igual o mayor al último visto."
+          "transport_mode": "Solo nube usa la nube de CarLinko. Bluetooth y nube usa Bluetooth cuando el vehículo está en rango de un adaptador Bluetooth de Home Assistant y recurre a la nube cuando está fuera de rango. Solo Bluetooth nunca usa la nube — para cuando la cuenta de nube no está habilitada. Los sensores no retroceden: un dato se acepta solo si su odómetro es igual o mayor al último visto.",
+          "combine_windows": "Muestra las cuatro ventanas como una sola entidad Ventanas: cerrada solo cuando las cuatro están cerradas, abierta cuando alguna está abierta, y ventilando en los demás casos. Cada ventana pasa a tener su propio sensor de solo lectura. Los comandos siempre mueven las cuatro ventanas."
         }
       }
     }
@@ -139,7 +141,11 @@
       "ignition": { "name": "Contacto" },
       "charging": { "name": "Cargando" },
       "ac_compressor": { "name": "Compresor del A/C" },
-      "tyre_warning": { "name": "Alerta de Neumáticos" }
+      "tyre_warning": { "name": "Alerta de Neumáticos" },
+      "window_front_left": { "name": "Ventana Delantera Izquierda" },
+      "window_front_right": { "name": "Ventana Delantera Derecha" },
+      "window_rear_left": { "name": "Ventana Trasera Izquierda" },
+      "window_rear_right": { "name": "Ventana Trasera Derecha" }
     },
     "image": {
       "front": { "name": "Frente" },
@@ -160,7 +166,8 @@
       "window_front_left": { "name": "Ventana Delantera Izquierda" },
       "window_front_right": { "name": "Ventana Delantera Derecha" },
       "window_rear_left": { "name": "Ventana Trasera Izquierda" },
-      "window_rear_right": { "name": "Ventana Trasera Derecha" }
+      "window_rear_right": { "name": "Ventana Trasera Derecha" },
+      "windows": { "name": "Ventanas" }
     },
     "select": {
       "ac_level": { "name": "Nivel del A/C", "state": { "low": "Bajo", "high": "Alto" } }
