@@ -157,6 +157,28 @@ class Plausibility(unittest.TestCase):
         self.assertFalse(blob.is_plausible({"battery_pct": 250}))
         self.assertTrue(blob.is_plausible({"odometer_km": 7340}))
 
+    def test_zero_odometer_battery_and_12v_rejected(self):
+        self.assertFalse(blob.is_plausible({"odometer_km": 0}))
+        self.assertFalse(blob.is_plausible({"battery_pct": 0}))
+        self.assertFalse(blob.is_plausible({"volt12": 0}))
+
+    def test_ac_setpoint_outside_config_range_rejected(self):
+        cfg = capabilities.parse_vehicle_control_config(
+            {"A/C": {"SetTemperatureMin": 15, "SetTemperatureMax": 31, "TemperatureStepValue": 1}}
+        )
+        self.assertTrue(blob.is_plausible({"ac_temp_c": 15}, cfg))
+        self.assertTrue(blob.is_plausible({"ac_temp_c": 31}, cfg))
+        self.assertFalse(blob.is_plausible({"ac_temp_c": 32}, cfg))
+        self.assertFalse(blob.is_plausible({"ac_temp_c": 0}, cfg))
+        self.assertTrue(blob.is_plausible({"ac_temp_c": 32}))
+
+    def test_ac_setpoint_half_degree_step(self):
+        cfg = capabilities.parse_vehicle_control_config(
+            {"A/C": {"SetTemperatureMin": 16, "SetTemperatureMax": 32, "TemperatureStepValue": 0.5}}
+        )
+        self.assertTrue(blob.is_plausible({"ac_temp_c": 45}, cfg))
+        self.assertFalse(blob.is_plausible({"ac_temp_c": 66}, cfg))
+
 
 class FirmwareVersion(unittest.TestCase):
     def test_decodes_ascii_string(self):

@@ -355,7 +355,7 @@ class CarLinkoClient:
         if not is_status_body(raw):
             return None
         data = decode_blob(r77, self._control_config)
-        if not data or not is_plausible(data):
+        if not data or not is_plausible(data, self._control_config):
             # A corrupt / misaligned frame: drop it so it never reaches the sensors or poisons the
             # odometer freshness gate.
             _LOGGER.debug("%s telemetry: implausible status; dropped", _LABEL[source])
@@ -406,7 +406,7 @@ class CarLinkoClient:
         if not is_status_body(raw):
             return None
         data = decode_blob(blob, self._control_config)
-        if not data or not is_plausible(data):
+        if not data or not is_plausible(data, self._control_config):
             _LOGGER.debug("%s telemetry after control: implausible status; dropped", _LABEL[source])
             return None
         data.update(decode_control_config(self._control_config))

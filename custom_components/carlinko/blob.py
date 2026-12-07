@@ -48,20 +48,28 @@ TYRE_STATES: dict[int, str] = {
 # Sanity bounds used to reject a corrupt / misaligned telemetry frame before it reaches the
 # sensors or the odometer freshness gate — a frame can pass the CRC and still be garbage.
 _PLAUSIBLE_RANGES: tuple[tuple[str, float, float], ...] = (
-    ("odometer_km", 0, 2_000_000),
+    ("odometer_km", 1, 2_000_000),
     ("speed_kmh", 0, 320),
-    ("volt12", 6, 20),
-    ("battery_pct", 0, 100),
+    ("volt12", 1, 20),
+    ("battery_pct", 1, 100),
 )
 
 
-def is_plausible(data: dict[str, Any]) -> bool:
+def is_plausible(data: dict[str, Any], control_config: VehicleControlConfig | None = None) -> bool:
     """False if a decoded blob carries physically impossible values (a corrupt frame)."""
     for key, low, high in _PLAUSIBLE_RANGES:
         value = data.get(key)
         if value is not None and not (low <= value <= high):
             return False
-    return True
+    return _ac_setpoint_plausible(data.get("ac_temp_c"), control_config)
+
+
+def _ac_setpoint_plausible(raw: int | None, cfg: VehicleControlConfig | None) -> bool:
+    """The A/C setpoint stays within [SetTemperatureMin, SetTemperatureMax]; LO/HI are the bounds."""
+    if raw is None or cfg is None or cfg.ac_temp_min is None or cfg.ac_temp_max is None:
+        return True
+    setpoint = (raw & 0x7F) * 0.5 if cfg.ac_temp_step == 0.5 else raw
+    return cfg.ac_temp_min <= setpoint <= cfg.ac_temp_max
 
 
 def parse_fw_version(reply: bytes | None) -> str | None:
