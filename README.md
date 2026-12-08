@@ -2,7 +2,8 @@
 
 A native Home Assistant integration for cars connected to the **CarLinko** cloud — the
 connected-car service behind the Jaecoo, Omoda and Chery apps (Jaecoo J5 EV, Omoda E5 and
-other Chery-group vehicles).
+other Chery-group vehicles). See the [compatibility list](COMPATIBILITY.md) for the cars
+owners have tried.
 
 It brings your car into Home Assistant as a single device with live telemetry (battery,
 range, charging, doors, windows, tyres…) and remote controls (lock, A/C, windows, sunroof,
@@ -177,10 +178,11 @@ it ships; the rest follow the same patterns but rely on owners of other models t
 them. CarLinko cars come in many models and regions, and I can only test the ones I have
 access to.
 
-If something doesn't work as expected on your car — or works great — please
-[open an issue](https://github.com/jebentancour/ha-carlinko/issues) and share your
-experience, including your model and region. Feedback from other owners is what makes the
-integration better for everyone.
+The [compatibility list](COMPATIBILITY.md) collects the cars owners have tried, with their
+region, firmware and quirks. If something doesn't work as expected on your car — or works
+great — please add it: [open an issue](https://github.com/jebentancour/ha-carlinko/issues) or
+send a pull request with a new row. Feedback from other owners is what makes the integration
+better for everyone.
 
 ## Credits
 
