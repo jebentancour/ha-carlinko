@@ -123,6 +123,9 @@ absent.
 - **Telemetry** works the same way: in *Bluetooth and cloud* each poll reads over BLE first and
   asks the cloud only when BLE can't answer, so the car is never queried twice. The sensors never
   jump backwards.
+- **Offline:** the vehicle configuration is read from the cloud at each start and a copy is
+  saved. If the cloud can't be reached, the saved copy is used, so *Bluetooth only* keeps
+  working offline.
   Because the odometer only ever increases, it's used as a simple freshness clock — a reading
   is accepted only if its odometer is at least the last one seen. So a stale cloud reply (for
   example after you drive out of Bluetooth range) is ignored instead of snapping the battery

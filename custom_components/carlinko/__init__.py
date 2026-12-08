@@ -16,6 +16,7 @@ from .ble import CarLinkoBleUnavailable
 from .cloud import CarLinkoConnectionError
 from .const import (
     CONF_BLE_ADDRESS,
+    CONF_CONTROL_CONFIG,
     CONF_DEVICE_SN,
     CONF_REGION,
     CONF_TELEMETRY_ONLY,
@@ -68,6 +69,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device_sn=entry.data[CONF_DEVICE_SN],
         telemetry_only=telemetry_only,
     )
+    client.set_control_config_fallback(entry.data.get(CONF_CONTROL_CONFIG))
 
     if telemetry_only:
         vin, user_id = None, None
@@ -81,6 +83,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
+
+    # Save the config the cloud sent this start (only when it changed) as the next offline fallback.
+    raw = client.control_config_raw
+    if raw is not None and raw != entry.data.get(CONF_CONTROL_CONFIG):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_CONTROL_CONFIG: raw}
+        )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     # Kept so unload matches what was set up, even after the telemetry-only option changes.

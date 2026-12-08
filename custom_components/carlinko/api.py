@@ -116,6 +116,9 @@ class CarLinkoClient:
         # Last decoded firmware version, reused when a poll can't re-read it (e.g. the post-control blob).
         self._last_fw: str | None = None
         self._control_config: VehicleControlConfig | None = None
+        self._control_config_raw: Any = None
+        # Last vehicleControlConfig saved in the config entry, used when the cloud can't be reached.
+        self._control_config_fallback: Any = None
         # VIN + userId sealed into every control (the 0x66 envelope), set by __init__.py.
         self._vin: str | None = None
         self._user_id: str | None = None
@@ -296,15 +299,34 @@ class CarLinkoClient:
             )
         return vehicles
 
+    @property
+    def control_config_raw(self) -> Any:
+        """The vehicleControlConfig as the cloud sent it, or None if not fetched."""
+        return self._control_config_raw
+
+    def set_control_config_fallback(self, raw: Any) -> None:
+        """A saved vehicleControlConfig to use if the cloud can't be reached."""
+        self._control_config_fallback = raw
+
     async def get_vehicle_control_config(self, vehicle_id: str) -> VehicleControlConfig:
-        """Fetch vehicleControlConfig once; it's per-model and doesn't change."""
+        """Fetch vehicleControlConfig once per start, falling back to the saved copy."""
         if self._control_config is not None:
             return self._control_config
-        data = await self._cloud.signed_get("/user/vehicle")
+        try:
+            data = await self._cloud.signed_get("/user/vehicle")
+        except (CarLinkoAuthError, CarLinkoConnectionError) as err:
+            if self._control_config_fallback is None:
+                raise
+            _LOGGER.debug("Vehicle config: cloud unavailable (%s); using the saved copy", err)
+            self._control_config = parse_vehicle_control_config(self._control_config_fallback)
+            return self._control_config
         raw = data.get("data")
         items = raw if isinstance(raw, list) else ([raw] if raw else [])
         vehicle = next((v for v in items if str(v.get("vehicleId")) == str(vehicle_id)), None)
-        self._control_config = parse_vehicle_control_config((vehicle or {}).get("vehicleControlConfig"))
+        self._control_config_raw = (vehicle or {}).get("vehicleControlConfig")
+        self._control_config = parse_vehicle_control_config(
+            self._control_config_raw if self._control_config_raw is not None else self._control_config_fallback
+        )
         return self._control_config
 
     async def auth_remaining(self, vehicle_id: str) -> int | None:

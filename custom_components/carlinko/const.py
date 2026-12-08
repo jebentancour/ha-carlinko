@@ -24,6 +24,8 @@ MIN_SCAN_INTERVAL = 30
 CONF_VIN = "vin"
 CONF_USER_ID = "user_id"
 CONF_BLE_ADDRESS = "ble_address"
+# Raw vehicleControlConfig from /user/vehicle, stored so Bluetooth-only setups start without the cloud.
+CONF_CONTROL_CONFIG = "control_config"
 
 # 0x23 reply when the T-box is in app mode; any other reply ends the telemetry read there.
 FW_LOCATION_APP_MODE = "230002"
