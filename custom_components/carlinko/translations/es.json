@@ -111,6 +111,7 @@
       "fuel_consumption": { "name": "Consumo de Combustible" },
       "engine_rpm": { "name": "RPM del Motor" },
       "firmware_version": { "name": "Versión de Firmware" },
+      "last_reading": { "name": "Última Lectura" },
       "tyre_front_left_pressure": { "name": "Presión Neumático Delantero Izquierdo" },
       "tyre_front_right_pressure": { "name": "Presión Neumático Delantero Derecho" },
       "tyre_rear_left_pressure": { "name": "Presión Neumático Trasero Izquierdo" },

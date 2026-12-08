@@ -30,6 +30,7 @@ alongside the rest of your home.
   - Online / offline status of the car's connectivity module, and its firmware version
   - Vehicle photos (front, side, top) from your CarLinko account
   - Data source (cloud / Bluetooth) and an "at home" presence sensor when Bluetooth is enabled
+  - Time of the last reading, to tell fresh values from ones held while the car is unreachable
 - **Remote controls**
   - Lock / unlock
   - Liftgate open / close

@@ -228,6 +228,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     if entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE) != TRANSPORT_CLOUD:
         entities.append(CarLinkoDataSourceSensor(coordinator, entry))
     entities.append(CarLinkoFirmwareSensor(coordinator, entry))
+    entities.append(CarLinkoLastReadingSensor(coordinator, entry))
     async_add_entities(entities)
 
 
@@ -300,6 +301,24 @@ class CarLinkoFirmwareSensor(_CarLinkoEntityBase, SensorEntity):
         if not self.coordinator.data:
             return None
         return self.coordinator.data.get("fw_version")
+
+
+class CarLinkoLastReadingSensor(_CarLinkoEntityBase, SensorEntity):
+    """When the last telemetry reading was accepted (BLE or cloud); stays put while the car is unreachable."""
+
+    _attr_translation_key = "last_reading"
+    _attr_icon = "mdi:clock-check-outline"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_last_reading"
+
+    @property
+    def native_value(self) -> Any:
+        if not self.coordinator.data:
+            return None
+        return self.coordinator.data.get("last_reading")
 
 
 class CarLinkoTyreSensor(_CarLinkoEntityBase, SensorEntity):

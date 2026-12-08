@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import CarLinkoClient
 from .blob import decode_control_config, odometer_gate
@@ -101,4 +102,5 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state["online"] = True
         state["data_source"] = state.get("source")
         state["ble_present"] = ble_present
+        state["last_reading"] = dt_util.utcnow()
         return state
