@@ -42,6 +42,10 @@ POST_CONTROL_DELAY = 10
 CONF_COMBINE_WINDOWS = "combine_windows"
 DEFAULT_COMBINE_WINDOWS = False
 
+# Read telemetry only: no control entities, and every control command is refused.
+CONF_TELEMETRY_ONLY = "telemetry_only"
+DEFAULT_TELEMETRY_ONLY = False
+
 # How remote commands + telemetry are transported.
 CONF_TRANSPORT_MODE = "transport_mode"
 TRANSPORT_CLOUD = "cloud"  # cloud only

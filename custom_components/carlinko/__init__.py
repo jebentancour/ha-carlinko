@@ -7,6 +7,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import ble
@@ -17,10 +18,12 @@ from .const import (
     CONF_BLE_ADDRESS,
     CONF_DEVICE_SN,
     CONF_REGION,
+    CONF_TELEMETRY_ONLY,
     CONF_TRANSPORT_MODE,
     CONF_USER_ID,
     CONF_VEHICLE_ID,
     CONF_VIN,
+    DEFAULT_TELEMETRY_ONLY,
     DEFAULT_TRANSPORT_MODE,
     DOMAIN,
     TRANSPORT_CLOUD,
@@ -29,10 +32,12 @@ from .coordinator import CarLinkoCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [
+TELEMETRY_PLATFORMS = [
     Platform.SENSOR,
     Platform.BINARY_SENSOR,
     Platform.IMAGE,
+]
+CONTROL_PLATFORMS = [
     Platform.BUTTON,
     Platform.LOCK,
     Platform.COVER,
@@ -43,9 +48,16 @@ PLATFORMS = [
 ]
 
 
+def _platforms(entry: ConfigEntry) -> list[Platform]:
+    if entry.options.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY):
+        return TELEMETRY_PLATFORMS
+    return TELEMETRY_PLATFORMS + CONTROL_PLATFORMS
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     transport_mode = entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
+    telemetry_only = entry.options.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
     client = CarLinkoClient(
         session,
         entry.data[CONF_EMAIL],
@@ -54,21 +66,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config.time_zone,
         transport_mode=transport_mode,
         device_sn=entry.data[CONF_DEVICE_SN],
+        telemetry_only=telemetry_only,
     )
 
-    vin, user_id = await _resolve_identity(hass, entry, client)
-    client.set_control_identity(vin, user_id)
+    if telemetry_only:
+        vin, user_id = None, None
+        _remove_control_entities(hass, entry)
+    else:
+        vin, user_id = await _resolve_identity(hass, entry, client)
+        client.set_control_identity(vin, user_id)
 
     if transport_mode != TRANSPORT_CLOUD:
-        await _setup_ble_transport(hass, entry, client, vin, user_id)
+        await _setup_ble_transport(hass, entry, client, vin, user_id, telemetry_only)
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Kept so unload matches what was set up, even after the telemetry-only option changes.
+    coordinator.platforms = _platforms(entry)
+    await hass.config_entries.async_forward_entry_setups(entry, coordinator.platforms)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
+
+
+def _remove_control_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop control entities left in the registry from before telemetry-only was turned on."""
+    registry = er.async_get(hass)
+    control_domains = {str(p) for p in CONTROL_PLATFORMS}
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.domain in control_domains:
+            registry.async_remove(entity.entity_id)
 
 
 async def _resolve_identity(
@@ -111,7 +139,12 @@ async def _resolve_identity(
 
 
 async def _setup_ble_transport(
-    hass: HomeAssistant, entry: ConfigEntry, client: CarLinkoClient, vin: str | None, user_id: str | None
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    client: CarLinkoClient,
+    vin: str | None,
+    user_id: str | None,
+    telemetry_only: bool = False,
 ) -> None:
     """Resolve the BLE address and wire the BLE transport onto the client."""
     device_sn = entry.data[CONF_DEVICE_SN]
@@ -151,7 +184,7 @@ async def _setup_ble_transport(
             raise CarLinkoBleUnavailable("BLE control unavailable: missing VIN/userId")
         return await ble.async_send_control(hass, addr, device_sn, vin, user_id, opcode, _get_remaining)
 
-    client.set_ble_transport(_ble_send, _ble_read)
+    client.set_ble_transport(None if telemetry_only else _ble_send, _ble_read)
 
 
 def _discover_address(hass: HomeAssistant, device_sn: str) -> str | None:
@@ -168,7 +201,8 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    coordinator: CarLinkoCoordinator = hass.data[DOMAIN][entry.entry_id]
+    unloaded = await hass.config_entries.async_unload_platforms(entry, coordinator.platforms)
     if unloaded:
         hass.data[DOMAIN].pop(entry.entry_id)
     return unloaded

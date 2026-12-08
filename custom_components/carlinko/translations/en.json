@@ -65,11 +65,13 @@
         "data": {
           "scan_interval": "Poll interval (seconds)",
           "transport_mode": "Transport",
-          "combine_windows": "Combine windows into one entity"
+          "combine_windows": "Combine windows into one entity",
+          "telemetry_only": "Telemetry only"
         },
         "data_description": {
           "transport_mode": "Cloud only uses the CarLinko cloud. Bluetooth and cloud uses Bluetooth when the vehicle is in range of a Home Assistant Bluetooth adapter and falls back to the cloud when it is out of range. Bluetooth only never uses the cloud — for when the cloud account is not enabled. Sensors never go backwards: a reading is only accepted if its odometer is at least the last one seen.",
-          "combine_windows": "Show the four windows as a single Windows entity: closed only when all four are closed, open when any is open, and vented otherwise. Each window then gets its own read-only sensor. The commands always move all four windows."
+          "combine_windows": "Show the four windows as a single Windows entity: closed only when all four are closed, open when any is open, and vented otherwise. Each window then gets its own read-only sensor. The commands always move all four windows.",
+          "telemetry_only": "Only read the vehicle's data. No control entities are created and every control command is refused."
         }
       }
     }
@@ -196,6 +198,7 @@
     }
   },
   "exceptions": {
+    "telemetry_only": { "message": "Commands are turned off: the integration is set to telemetry only." },
     "refused_not_supported": { "message": "The vehicle refused the command: not supported by this vehicle." },
     "refused_door_open": { "message": "The vehicle refused the command: a door is open." },
     "refused_door_unlocked": { "message": "The vehicle refused the command: a door is unlocked." },

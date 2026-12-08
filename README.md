@@ -107,6 +107,8 @@ different region — try another one from the list.
     Bluetooth adapter, and fall back to the cloud when the car is out of range.
   - **Bluetooth only** — use only Bluetooth, never the cloud (for when the cloud account isn't
     available). Commands and telemetry need the car in BLE range.
+- **Telemetry only** — read the car's data without controlling it: no control entities are
+  created and every command is refused.
 
 ## Bluetooth (local control & telemetry)
 

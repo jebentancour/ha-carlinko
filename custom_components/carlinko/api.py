@@ -99,12 +99,14 @@ class CarLinkoClient:
         time_zone: str,
         transport_mode: str = DEFAULT_TRANSPORT_MODE,
         device_sn: str | None = None,
+        telemetry_only: bool = False,
         ble_send: Callable[[str], Awaitable[str | None]] | None = None,
         ble_read: Callable[[], Awaitable[tuple[str, str | None, str | None] | None]] | None = None,
     ) -> None:
         self._cloud = CloudTransport(session, email, password, region, time_zone)
         self._transport_mode = transport_mode
         self._device_sn = device_sn
+        self._telemetry_only = telemetry_only
         # BLE transport callables, injected by __init__.py (keep this client HA/bleak-free).
         self._ble_send = ble_send
         self._ble_read = ble_read
@@ -241,6 +243,9 @@ class CarLinkoClient:
 
     async def _actuate(self, vehicle_id: str, device_sn: str, opcode: str) -> None:
         """Send a control, turning transport failures and car refusals into user-facing errors."""
+        if self._telemetry_only:
+            _LOGGER.debug("Control %s refused: telemetry-only mode", opcode)
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="telemetry_only")
         try:
             await self._send_remote_command(vehicle_id, device_sn, opcode)
         except (
