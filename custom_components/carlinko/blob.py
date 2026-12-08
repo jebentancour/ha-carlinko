@@ -55,6 +55,9 @@ _PLAUSIBLE_RANGES: tuple[tuple[str, float, float], ...] = (
     ("speed_kmh", 0, MAX_SPEED_KMH),
     ("volt12", 1, 20),
     ("battery_pct", 1, 100),
+    # A frame sent while the car is still waking up carries both ranges as 0.
+    ("battery_range_km", 1, 2_000),
+    ("wltp_range_km", 1, 2_000),
 )
 
 

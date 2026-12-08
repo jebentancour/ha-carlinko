@@ -162,6 +162,16 @@ class Plausibility(unittest.TestCase):
         self.assertFalse(blob.is_plausible({"battery_pct": 0}))
         self.assertFalse(blob.is_plausible({"volt12": 0}))
 
+    def test_zero_ranges_rejected(self):
+        self.assertFalse(blob.is_plausible({"battery_range_km": 0}))
+        self.assertFalse(blob.is_plausible({"wltp_range_km": 0}))
+        self.assertTrue(blob.is_plausible({"battery_range_km": 351, "wltp_range_km": 360}))
+
+    def test_waking_frame_rejected(self):
+        # Pushed as the car woke up: battery and A/C fine, both ranges 0.
+        waking = "77000000000000000000FF7F0529000000000029340001001602000054000016000000000000000000000000C9D0CFAC59595959000000900100000000000000000000000000000002000000000000"
+        self.assertFalse(blob.is_plausible(blob.decode_blob(waking)))
+
     def test_ac_setpoint_outside_config_range_rejected(self):
         cfg = capabilities.parse_vehicle_control_config(
             {"A/C": {"SetTemperatureMin": 15, "SetTemperatureMax": 31, "TemperatureStepValue": 1}}
