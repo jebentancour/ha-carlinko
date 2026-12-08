@@ -45,14 +45,46 @@ TYRE_STATES: dict[int, str] = {
 }
 
 
+# Top speed any of these cars can reach: bounds the speed reading and how fast the odometer grows.
+MAX_SPEED_KMH = 250
+
 # Sanity bounds used to reject a corrupt / misaligned telemetry frame before it reaches the
 # sensors or the odometer freshness gate — a frame can pass the CRC and still be garbage.
 _PLAUSIBLE_RANGES: tuple[tuple[str, float, float], ...] = (
-    ("odometer_km", 1, 2_000_000),
-    ("speed_kmh", 0, 320),
+    ("odometer_km", 0, 2_000_000),
+    ("speed_kmh", 0, MAX_SPEED_KMH),
     ("volt12", 1, 20),
     ("battery_pct", 1, 100),
 )
+
+
+# The odometer grows at most at MAX_SPEED_KMH between two accepted readings, plus a fixed margin
+# for the skew between sources; anything beyond is a corrupt frame, not real distance.
+ODOMETER_JUMP_MARGIN_KM = 50
+
+
+def max_odometer_jump(elapsed_s: float) -> float:
+    """Largest odometer increase accepted after ``elapsed_s`` seconds without an accepted reading."""
+    return MAX_SPEED_KMH * max(elapsed_s, 0) / 3600 + ODOMETER_JUMP_MARGIN_KM
+
+
+def odometer_gate(odometer: int | None, last: int | None, elapsed_s: float = 0) -> tuple[bool, int | None]:
+    """Whether to accept a reading with this odometer, and the odometer to compare the next one with.
+
+    ``elapsed_s`` is the time since ``last`` was accepted. The odometer only grows, so a lower
+    reading is stale and a jump larger than the car could have driven is corrupt. An odometer of 0
+    means the frame carries none: once a real odometer has been seen such a frame is a partial one
+    and is held; before that it is accepted without arming the gate (some cars always send 0).
+    """
+    if odometer is None:
+        return True, last
+    if odometer == 0:
+        return not last, last
+    if last is None or last == 0:
+        return True, odometer
+    if odometer < last or odometer > last + max_odometer_jump(elapsed_s):
+        return False, last
+    return True, odometer
 
 
 def is_plausible(data: dict[str, Any], control_config: VehicleControlConfig | None = None) -> bool:

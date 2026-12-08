@@ -157,8 +157,8 @@ class Plausibility(unittest.TestCase):
         self.assertFalse(blob.is_plausible({"battery_pct": 250}))
         self.assertTrue(blob.is_plausible({"odometer_km": 7340}))
 
-    def test_zero_odometer_battery_and_12v_rejected(self):
-        self.assertFalse(blob.is_plausible({"odometer_km": 0}))
+    def test_zero_battery_and_12v_rejected(self):
+        self.assertTrue(blob.is_plausible({"odometer_km": 0}))
         self.assertFalse(blob.is_plausible({"battery_pct": 0}))
         self.assertFalse(blob.is_plausible({"volt12": 0}))
 
@@ -178,6 +178,33 @@ class Plausibility(unittest.TestCase):
         )
         self.assertTrue(blob.is_plausible({"ac_temp_c": 45}, cfg))
         self.assertFalse(blob.is_plausible({"ac_temp_c": 66}, cfg))
+
+
+class OdometerGate(unittest.TestCase):
+    def test_increasing_odometer_accepted(self):
+        self.assertEqual(blob.odometer_gate(80_000, None), (True, 80_000))
+        self.assertEqual(blob.odometer_gate(10_005, 10_000, 120), (True, 10_005))
+
+    def test_stale_odometer_held(self):
+        self.assertEqual(blob.odometer_gate(9_990, 10_000, 120), (False, 10_000))
+
+    def test_jump_limit_grows_with_time(self):
+        # Two minutes after the last reading, a 4000 km jump is a corrupt frame.
+        self.assertEqual(blob.odometer_gate(14_000, 10_000, 120), (False, 10_000))
+        # Three weeks without readings: a long trip is accepted.
+        self.assertEqual(blob.odometer_gate(16_000, 10_000, 21 * 86_400), (True, 16_000))
+
+    def test_car_that_always_reports_zero(self):
+        self.assertEqual(blob.odometer_gate(0, None), (True, None))
+        self.assertEqual(blob.odometer_gate(0, None), (True, None))
+
+    def test_partial_zero_frame_held_once_odometer_known(self):
+        self.assertEqual(blob.odometer_gate(0, 10_000), (False, 10_000))
+
+    def test_zero_frame_first_does_not_freeze_the_gate(self):
+        accepted, last = blob.odometer_gate(0, None)
+        self.assertTrue(accepted)
+        self.assertEqual(blob.odometer_gate(10_000, last), (True, 10_000))
 
 
 class FirmwareVersion(unittest.TestCase):

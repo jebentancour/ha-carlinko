@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -12,7 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import CarLinkoClient
-from .blob import decode_control_config
+from .blob import decode_control_config, odometer_gate
 from .cloud import CarLinkoAuthError, CarLinkoConnectionError
 from .const import (
     CONF_BLE_ADDRESS,
@@ -24,10 +25,6 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# Largest odometer increase accepted between two readings; a bigger jump is treated as a corrupt
-# frame rather than real distance, so it can't poison the freshness gate and freeze the sensors.
-MAX_ODOMETER_JUMP_KM = 5000
-
 
 class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Polls telemetry each cycle, keeping only states no older than the last accepted."""
@@ -38,6 +35,8 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ble_address: str | None = entry.data.get(CONF_BLE_ADDRESS)
         # Highest odometer accepted so far: our rudimentary freshness clock (it only ever grows).
         self._last_odometer: int | None = None
+        # When the last reading with a real odometer was accepted (monotonic seconds).
+        self._last_odometer_at: float | None = None
         interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         super().__init__(
             hass,
@@ -77,13 +76,14 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return previous
 
         odometer = state.get("odometer_km")
+        now = time.monotonic()
+        elapsed = now - self._last_odometer_at if self._last_odometer_at is not None else 0
+        accepted, last_odometer = odometer_gate(odometer, self._last_odometer, elapsed)
 
-        if odometer is not None and self._last_odometer is not None and (
-            odometer < self._last_odometer or odometer > self._last_odometer + MAX_ODOMETER_JUMP_KM
-        ):
+        if not accepted:
             # Older than what we already have (a stale cloud reply after driving out of BLE range),
-            # or an implausibly large jump (a corrupt frame that slipped through): hold the last
-            # values instead of jumping, and don't let the bad odometer poison the gate.
+            # a partial frame without odometer, or an implausibly large jump (a corrupt frame that
+            # slipped through): hold the last values instead of jumping.
             _LOGGER.debug(
                 "Telemetry held: odometer %s km (%s) vs last accepted %s km",
                 odometer,
@@ -95,8 +95,9 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             held["ble_present"] = ble_present
             return held
 
-        if odometer is not None:
-            self._last_odometer = odometer
+        if last_odometer:
+            self._last_odometer_at = now
+        self._last_odometer = last_odometer
         state["online"] = True
         state["data_source"] = state.get("source")
         state["ble_present"] = ble_present
