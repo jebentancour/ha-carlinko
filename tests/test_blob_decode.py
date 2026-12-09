@@ -32,6 +32,7 @@ def _load(name: str):
 
 capabilities = _load("capabilities")
 blob = _load("blob")
+models = _load("models")
 
 # A synthetic status blob (73 bytes).
 STATUS = (
@@ -272,6 +273,21 @@ class Capabilities(unittest.TestCase):
         self.assertIn("has_fuel_consumption", flat)
         self.assertFalse(flat["control_engine"])
 
+
+
+class Models(unittest.TestCase):
+    def test_generic_is_a_bev_with_direct_tpms_and_no_controls(self):
+        cfg = capabilities.parse_vehicle_control_config(models.GENERIC.control_config)
+        self.assertEqual(cfg.tpms_type, capabilities.TPMS_DIRECT)
+        self.assertEqual(cfg.tpms_scale, capabilities.DEFAULT_TPMS_SCALE)
+        self.assertTrue(cfg.has_power_consumption)
+        self.assertFalse(cfg.has_fuel_consumption)
+        self.assertEqual(cfg.capabilities, capabilities.ControlCapabilities())
+
+    def test_unknown_key_falls_back_to_generic(self):
+        self.assertIs(models.get_model("nope"), models.GENERIC)
+        self.assertIs(models.get_model(None), models.GENERIC)
+        self.assertIs(models.get_model(models.DEFAULT_MODEL), models.GENERIC)
 
 if __name__ == "__main__":
     unittest.main()

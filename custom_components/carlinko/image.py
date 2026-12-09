@@ -31,7 +31,10 @@ IMAGES: tuple[tuple[str, str], ...] = (
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    async_add_entities(CarLinkoImage(hass, entry, key, conf_key) for key, conf_key in IMAGES)
+    # Setups without an account have no photo URLs.
+    async_add_entities(
+        CarLinkoImage(hass, entry, key, conf_key) for key, conf_key in IMAGES if entry.data.get(conf_key)
+    )
 
 
 class CarLinkoImage(ImageEntity):

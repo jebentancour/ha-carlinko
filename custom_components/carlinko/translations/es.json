@@ -2,6 +2,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Configurar CarLinko",
+        "description": "Elegí cómo conectarte al vehículo.",
+        "menu_options": {
+          "account": "Con una cuenta CarLinko",
+          "offline": "Sin cuenta (solo telemetría por Bluetooth)"
+        }
+      },
+      "account": {
         "title": "Conectá tu cuenta CarLinko",
         "description": "Si podés, usá una segunda cuenta CarLinko autorizada en tu vehículo — iniciar sesión acá puede cerrar la sesión de la app oficial en la cuenta principal.",
         "data": {
@@ -22,6 +30,26 @@
         "data": {
           "vehicle_id": "Vehículo"
         }
+      },
+      "offline": {
+        "title": "Buscá tu vehículo por Bluetooth",
+        "description": "Ingresá el nombre Bluetooth del vehículo (CHR seguido de los últimos 8 caracteres del número de serie del T-box), o solo esos 8 caracteres. Dejalo vacío para elegir entre los vehículos que Home Assistant ve ahora por Bluetooth. Sin cuenta no se puede controlar el vehículo ni se usa la nube: solo telemetría por Bluetooth.",
+        "data": {
+          "ble_name": "Nombre Bluetooth"
+        }
+      },
+      "offline_pick": {
+        "title": "Elegí tu vehículo",
+        "data": {
+          "ble_name": "Vehículo"
+        }
+      },
+      "offline_model": {
+        "title": "Elegí el modelo",
+        "description": "El modelo define qué funciones tiene {name} (tren motriz, sensores de presión de neumáticos). Elegí Genérico si el tuyo no está en la lista.",
+        "data": {
+          "model": "Modelo"
+        }
       }
     },
     "error": {
@@ -29,6 +57,8 @@
       "invalid_auth": "Inicio de sesión fallido — revisá el email/contraseña.",
       "cannot_connect": "No se pudo conectar a los servidores de CarLinko.",
       "no_vehicles": "No se encontró ningún vehículo en esta cuenta.",
+      "invalid_ble_name": "Ingresá CHR seguido de 8 letras o dígitos, o solo los 8 caracteres.",
+      "no_devices_found": "No se ve ningún vehículo por Bluetooth — acercalo a un adaptador Bluetooth de Home Assistant o ingresá su nombre Bluetooth.",
       "unknown": "Error inesperado — revisá el log de Home Assistant para más detalles."
     },
     "abort": {
@@ -37,6 +67,11 @@
     }
   },
   "selector": {
+    "model": {
+      "options": {
+        "generic": "Genérico"
+      }
+    },
     "region": {
       "options": {
         "sam": "Sudamérica",
@@ -61,6 +96,15 @@
   },
   "options": {
     "step": {
+      "offline": {
+        "data": {
+          "scan_interval": "Intervalo de consulta (segundos)",
+          "combine_windows": "Combinar ventanas en una sola entidad"
+        },
+        "data_description": {
+          "combine_windows": "Muestra un único sensor Ventanas de solo lectura, abierto si alguna ventana está abierta, en lugar de un sensor por ventana."
+        }
+      },
       "init": {
         "data": {
           "scan_interval": "Intervalo de consulta (segundos)",

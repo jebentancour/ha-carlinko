@@ -15,7 +15,7 @@ alongside the rest of your home.
 ## Features
 
 - **UI setup** — no YAML. Log in with your CarLinko account, pick your region, and the car
-  is detected automatically.
+  is detected automatically. Or set it up without an account, for Bluetooth telemetry only.
 - **Adapts to your car** — the integration reads your vehicle's capabilities from CarLinko
   and only creates the entities your model actually supports. A BEV won't get fuel sensors;
   a car without a sunroof won't get a sunroof cover.
@@ -54,7 +54,8 @@ alongside the rest of your home.
 ## Requirements
 
 - Home Assistant 2024.1 or newer (on 2026.11+ the Marketplace, formerly HACS, is built in)
-- A CarLinko account with your car paired to it
+- A CarLinko account with your car paired to it (not needed for the
+  [setup without an account](#without-an-account))
 - Your car's connectivity module online (the same requirement as the official app)
 
 ## Installation
@@ -82,7 +83,8 @@ use it the same way — the steps below only differ in where you find the menu.
 
 ## Setup
 
-1. Go to **Settings → Devices & services → Add integration** and search for **CarLinko**.
+1. Go to **Settings → Devices & services → Add integration**, search for **CarLinko** and
+   choose **With a CarLinko account**.
 2. Enter your CarLinko email and password, and choose the **region** your account was
    created in (e.g. South America, Europe/Middle East/Africa, Southeast Asia…).
 3. If your account has more than one car, pick the one to add. Repeat the flow to add more
@@ -94,6 +96,22 @@ use it the same way — the steps below only differ in where you find the menu.
 
 If you see *"No CarLinko account with that email in this region"*, your account lives in a
 different region — try another one from the list.
+
+### Without an account
+
+Choose **Without an account** to read the car over Bluetooth with no CarLinko account and no
+cloud. The car must be in range of a Home Assistant Bluetooth adapter.
+
+1. Enter the car's Bluetooth name — `CHR` followed by the last 8 characters of the T-box
+   serial number — or just those 8 characters. Leave it empty to pick from the cars Home
+   Assistant currently sees over Bluetooth.
+2. Pick the model. The model sets the car's features (powertrain, tyre-pressure sensors) that
+   the account would otherwise provide; choose **Generic** if yours isn't listed.
+
+Without an account there is no VIN or user to authorize commands, so the car can't be
+controlled and the cloud isn't used: the entry is fixed to **Bluetooth only** and
+**Telemetry only**, and only the poll interval and window layout can be changed. Vehicle
+photos aren't available.
 
 ## Options
 

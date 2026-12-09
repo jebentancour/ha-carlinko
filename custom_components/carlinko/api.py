@@ -304,6 +304,10 @@ class CarLinkoClient:
         """The vehicleControlConfig as the cloud sent it, or None if not fetched."""
         return self._control_config_raw
 
+    def set_fixed_control_config(self, raw: Any) -> None:
+        """Use this vehicleControlConfig and never ask the cloud for one (setups without an account)."""
+        self._control_config = parse_vehicle_control_config(raw)
+
     def set_control_config_fallback(self, raw: Any) -> None:
         """A saved vehicleControlConfig to use if the cloud can't be reached."""
         self._control_config_fallback = raw

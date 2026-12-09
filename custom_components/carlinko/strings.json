@@ -2,6 +2,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Set up CarLinko",
+        "description": "Choose how to connect to the vehicle.",
+        "menu_options": {
+          "account": "With a CarLinko account",
+          "offline": "Without an account (Bluetooth telemetry only)"
+        }
+      },
+      "account": {
         "title": "Connect your CarLinko account",
         "description": "Use a second CarLinko account authorised on your vehicle if possible — logging in here can sign you out of the official app on the primary account.",
         "data": {
@@ -22,6 +30,26 @@
         "data": {
           "vehicle_id": "Vehicle"
         }
+      },
+      "offline": {
+        "title": "Find your vehicle over Bluetooth",
+        "description": "Enter the vehicle's Bluetooth name (CHR followed by the last 8 characters of the T-box serial number), or just those 8 characters. Leave it empty to pick from the vehicles Home Assistant currently sees over Bluetooth. Without an account the vehicle can't be controlled and the cloud isn't used: only telemetry over Bluetooth.",
+        "data": {
+          "ble_name": "Bluetooth name"
+        }
+      },
+      "offline_pick": {
+        "title": "Pick your vehicle",
+        "data": {
+          "ble_name": "Vehicle"
+        }
+      },
+      "offline_model": {
+        "title": "Pick the model",
+        "description": "The model sets which features {name} has (powertrain, tyre-pressure sensors). Choose Generic if yours isn't listed.",
+        "data": {
+          "model": "Model"
+        }
       }
     },
     "error": {
@@ -29,6 +57,8 @@
       "invalid_auth": "Login failed — check your email/password.",
       "cannot_connect": "Could not reach CarLinko's servers.",
       "no_vehicles": "No vehicle found on this account.",
+      "invalid_ble_name": "Enter CHR followed by 8 letters or digits, or just the 8 characters.",
+      "no_devices_found": "No vehicle seen over Bluetooth — move it in range of a Home Assistant Bluetooth adapter, or enter its Bluetooth name.",
       "unknown": "Unexpected error — check the Home Assistant log for details."
     },
     "abort": {
@@ -37,6 +67,11 @@
     }
   },
   "selector": {
+    "model": {
+      "options": {
+        "generic": "Generic"
+      }
+    },
     "region": {
       "options": {
         "sam": "South America",
@@ -61,6 +96,15 @@
   },
   "options": {
     "step": {
+      "offline": {
+        "data": {
+          "scan_interval": "Poll interval (seconds)",
+          "combine_windows": "Combine windows into one entity"
+        },
+        "data_description": {
+          "combine_windows": "Show a single read-only Windows sensor, open when any window is open, instead of one sensor per window."
+        }
+      },
       "init": {
         "data": {
           "scan_interval": "Poll interval (seconds)",

@@ -7,6 +7,14 @@ DEFAULT_REGION = "sam"
 
 # CarLinko API regions (cqr-api-<region>.hzhjcl.com), in config-flow dropdown order.
 REGIONS: tuple[str, ...] = ("sam", "sea", "ap", "emea", "me", "naf", "saf", "kaz", "uzb", "vn")
+# How the entry was set up: with a CarLinko account, or offline (Bluetooth only, no account).
+CONF_SETUP_MODE = "setup_mode"
+SETUP_ACCOUNT = "account"
+SETUP_OFFLINE = "offline"
+# Offline setup: the T-box's advertised name and the model whose capabilities it uses.
+CONF_BLE_NAME = "ble_name"
+CONF_MODEL = "model"
+
 CONF_VEHICLE_ID = "vehicle_id"
 CONF_DEVICE_SN = "device_sn"
 CONF_VEHICLE_MODEL = "vehicle_model"

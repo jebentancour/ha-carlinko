@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
@@ -210,6 +211,21 @@ def decrypt_control(body: bytes) -> bytes:
 def device_name_from_sn(device_sn: str) -> str:
     """The car advertises as ``CHR`` + the last 8 characters of its deviceSn."""
     return "CHR" + device_sn[-8:]
+
+
+_DEVICE_NAME_RE = re.compile(r"^CHR([0-9A-Za-z]{8})$")
+_DEVICE_NAME_INPUT_RE = re.compile(r"^(?:CHR)?([0-9A-Za-z]{8})$", re.IGNORECASE)
+
+
+def is_device_name(name: str | None) -> bool:
+    """Whether an advertised local name is a T-box's (``CHR`` + 8 characters)."""
+    return bool(name and _DEVICE_NAME_RE.match(name))
+
+
+def normalize_device_name(text: str) -> str | None:
+    """``CHR`` + the 8 serial characters from either the full name or just those 8; None if neither."""
+    m = _DEVICE_NAME_INPUT_RE.match(text.strip())
+    return "CHR" + m.group(1) if m else None
 
 
 # ---- connection layer (HA bluetooth stack + bleak) ----

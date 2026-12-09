@@ -18,18 +18,24 @@ from .const import (
     CONF_BLE_ADDRESS,
     CONF_CONTROL_CONFIG,
     CONF_DEVICE_SN,
+    CONF_MODEL,
     CONF_REGION,
+    CONF_SETUP_MODE,
     CONF_TELEMETRY_ONLY,
     CONF_TRANSPORT_MODE,
     CONF_USER_ID,
     CONF_VEHICLE_ID,
     CONF_VIN,
+    DEFAULT_REGION,
     DEFAULT_TELEMETRY_ONLY,
     DEFAULT_TRANSPORT_MODE,
     DOMAIN,
+    SETUP_OFFLINE,
+    TRANSPORT_BLE,
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
+from .models import get_model
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,27 +55,42 @@ CONTROL_PLATFORMS = [
 ]
 
 
+def _offline(entry: ConfigEntry) -> bool:
+    """Set up without an account: Bluetooth telemetry only, capabilities from the chosen model."""
+    return entry.data.get(CONF_SETUP_MODE) == SETUP_OFFLINE
+
+
+def _telemetry_only(entry: ConfigEntry) -> bool:
+    return _offline(entry) or entry.options.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
+
+
 def _platforms(entry: ConfigEntry) -> list[Platform]:
-    if entry.options.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY):
+    if _telemetry_only(entry):
         return TELEMETRY_PLATFORMS
     return TELEMETRY_PLATFORMS + CONTROL_PLATFORMS
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
-    transport_mode = entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
-    telemetry_only = entry.options.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
+    offline = _offline(entry)
+    transport_mode = (
+        TRANSPORT_BLE if offline else entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
+    )
+    telemetry_only = _telemetry_only(entry)
     client = CarLinkoClient(
         session,
-        entry.data[CONF_EMAIL],
-        entry.data[CONF_PASSWORD],
-        entry.data[CONF_REGION],
+        entry.data.get(CONF_EMAIL, ""),
+        entry.data.get(CONF_PASSWORD, ""),
+        entry.data.get(CONF_REGION, DEFAULT_REGION),
         hass.config.time_zone,
         transport_mode=transport_mode,
         device_sn=entry.data[CONF_DEVICE_SN],
         telemetry_only=telemetry_only,
     )
-    client.set_control_config_fallback(entry.data.get(CONF_CONTROL_CONFIG))
+    if offline:
+        client.set_fixed_control_config(get_model(entry.data.get(CONF_MODEL)).control_config)
+    else:
+        client.set_control_config_fallback(entry.data.get(CONF_CONTROL_CONFIG))
 
     if telemetry_only:
         vin, user_id = None, None

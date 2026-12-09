@@ -1,4 +1,5 @@
-"""Config flow: email + password + region -> login -> auto-detect vehicle."""
+"""Config flow: with an account (email + password + region -> login -> auto-detect vehicle) or
+offline (Bluetooth name or scan -> model)."""
 from __future__ import annotations
 
 import logging
@@ -12,6 +13,7 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -27,10 +29,13 @@ from .cloud import (
 )
 from .const import (
     CONF_BLE_ADDRESS,
+    CONF_BLE_NAME,
     CONF_COMBINE_WINDOWS,
     CONF_DEVICE_SN,
+    CONF_MODEL,
     CONF_REGION,
     CONF_SCAN_INTERVAL,
+    CONF_SETUP_MODE,
     CONF_TELEMETRY_ONLY,
     CONF_TRANSPORT_MODE,
     CONF_USER_ID,
@@ -50,8 +55,12 @@ from .const import (
     DOMAIN,
     MIN_SCAN_INTERVAL,
     REGIONS,
+    SETUP_ACCOUNT,
+    SETUP_OFFLINE,
+    TRANSPORT_BLE,
     TRANSPORT_MODES,
 )
+from .models import DEFAULT_MODEL, MODELS, get_model
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,8 +87,15 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
         self._vehicles: list[VehicleInfo] = []
         self._reauth_entry: ConfigEntry | None = None
         self._client: CarLinkoClient | None = None
+        # Offline setup: T-box names found over BLE (name -> address) and the one chosen.
+        self._discovered: dict[str, str] = {}
+        self._ble_name: str | None = None
+        self._ble_address: str | None = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> Any:
+        return self.async_show_menu(step_id="user", menu_options=[SETUP_ACCOUNT, SETUP_OFFLINE])
+
+    async def async_step_account(self, user_input: dict[str, Any] | None = None) -> Any:
         errors: dict[str, str] = {}
         if user_input is not None:
             self._email = user_input[CONF_EMAIL]
@@ -110,7 +126,7 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
                 else:
                     return await self.async_step_pick_vehicle()
 
-        return self.async_show_form(step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors)
+        return self.async_show_form(step_id="account", data_schema=STEP_USER_SCHEMA, errors=errors)
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> Any:
         """Login was rejected with the stored password: ask for a new one."""
@@ -164,6 +180,7 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(vehicle.vehicle_id)
         self._abort_if_unique_id_configured()
         data: dict[str, Any] = {
+            CONF_SETUP_MODE: SETUP_ACCOUNT,
             CONF_EMAIL: self._email,
             CONF_PASSWORD: self._password,
             CONF_REGION: self._region,
@@ -183,22 +200,109 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
                 data[CONF_USER_ID] = await self._client.get_user_id()
             except CarLinkoConnectionError:
                 _LOGGER.debug("Could not fetch userId at setup; will backfill later", exc_info=True)
-        address = self._discover_ble_address(vehicle.device_sn)
+        address = self._discover_ble_devices().get(ble.device_name_from_sn(vehicle.device_sn))
         if address:
             data[CONF_BLE_ADDRESS] = address
         return self.async_create_entry(title="CarLinko", data=data)
 
-    def _discover_ble_address(self, device_sn: str) -> str | None:
-        """Best-effort: find the T-box's BLE address by its advertised name (CHR + last 8 of SN)."""
-        name = ble.device_name_from_sn(device_sn)
+    # ---- offline: no account, Bluetooth telemetry only ----
+
+    async def async_step_offline(self, user_input: dict[str, Any] | None = None) -> Any:
+        """Ask for the T-box's Bluetooth name; left empty, pick one found by a scan."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            text = (user_input.get(CONF_BLE_NAME) or "").strip()
+            self._discovered = self._discover_ble_devices()
+            if text:
+                name = ble.normalize_device_name(text)
+                if name is None:
+                    errors[CONF_BLE_NAME] = "invalid_ble_name"
+                else:
+                    return await self._offline_vehicle_chosen(name, self._discovered.get(name))
+            else:
+                configured = self._async_current_ids()
+                self._discovered = {n: a for n, a in self._discovered.items() if n not in configured}
+                if not self._discovered:
+                    errors["base"] = "no_devices_found"
+                else:
+                    return await self.async_step_offline_pick()
+
+        schema = vol.Schema({vol.Optional(CONF_BLE_NAME): str})
+        return self.async_show_form(step_id="offline", data_schema=schema, errors=errors)
+
+    async def async_step_offline_pick(self, user_input: dict[str, Any] | None = None) -> Any:
+        if user_input is not None:
+            name = user_input[CONF_BLE_NAME]
+            return await self._offline_vehicle_chosen(name, self._discovered.get(name))
+
+        options = [
+            SelectOptionDict(value=name, label=f"{name} ({address})")
+            for name, address in sorted(self._discovered.items())
+        ]
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_BLE_NAME): SelectSelector(
+                    SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN)
+                )
+            }
+        )
+        return self.async_show_form(step_id="offline_pick", data_schema=schema)
+
+    async def _offline_vehicle_chosen(self, name: str, address: str | None) -> Any:
+        await self.async_set_unique_id(name)
+        self._abort_if_unique_id_configured()
+        self._ble_name = name
+        self._ble_address = address
+        return await self.async_step_offline_model()
+
+    async def async_step_offline_model(self, user_input: dict[str, Any] | None = None) -> Any:
+        """Pick the model whose capabilities the vehicle gets (there is no account to read them from)."""
+        if user_input is not None:
+            return self._finish_offline(user_input[CONF_MODEL])
+
+        options = [SelectOptionDict(value=m.key, label=f"{m.brand} {m.name}") for m in MODELS.values()]
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_MODEL, default=DEFAULT_MODEL): SelectSelector(
+                    SelectSelectorConfig(options=options, mode=SelectSelectorMode.DROPDOWN, translation_key="model")
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="offline_model", data_schema=schema, description_placeholders={"name": self._ble_name}
+        )
+
+    def _finish_offline(self, model_key: str) -> Any:
+        model = get_model(model_key)
+        name = self._ble_name
+        data: dict[str, Any] = {
+            CONF_SETUP_MODE: SETUP_OFFLINE,
+            CONF_BLE_NAME: name,
+            CONF_MODEL: model.key,
+            # No account: the Bluetooth name stands in for the vehicle id, and its 8 serial
+            # characters for the deviceSn.
+            CONF_VEHICLE_ID: name,
+            CONF_DEVICE_SN: name[3:],
+            CONF_VEHICLE_MODEL: model.name,
+            CONF_VEHICLE_BRAND: model.brand,
+            CONF_VEHICLE_PLATE: name,
+        }
+        if self._ble_address:
+            data[CONF_BLE_ADDRESS] = self._ble_address
+        # Without a VIN and userId there are no controls and no cloud: Bluetooth telemetry only.
+        options = {CONF_TRANSPORT_MODE: TRANSPORT_BLE, CONF_TELEMETRY_ONLY: True}
+        return self.async_create_entry(title=f"CarLinko {name}", data=data, options=options)
+
+    def _discover_ble_devices(self) -> dict[str, str]:
+        """T-boxes currently seen over BLE, by advertised name (CHR + last 8 of SN) -> address."""
+        found: dict[str, str] = {}
         try:
             for info in bluetooth.async_discovered_service_info(self.hass, connectable=True):
-                if info.name == name:
-                    return info.address
+                if ble.is_device_name(info.name):
+                    found.setdefault(info.name, info.address)
         except Exception:  # bluetooth integration may be unavailable during the flow
             _LOGGER.debug("BLE discovery unavailable during config flow", exc_info=True)
-            return None
-        return None
+        return found
 
     @staticmethod
     @callback
@@ -211,6 +315,8 @@ class CarLinkoOptionsFlow(OptionsFlow):
         self._entry = config_entry
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> Any:
+        if self._entry.data.get(CONF_SETUP_MODE) == SETUP_OFFLINE:
+            return await self.async_step_offline(user_input)
         if user_input is not None:
             return self.async_create_entry(data=user_input)
 
@@ -235,3 +341,22 @@ class CarLinkoOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
+
+    async def async_step_offline(self, user_input: dict[str, Any] | None = None) -> Any:
+        """No account: Bluetooth only and telemetry only are fixed, so only the rest is offered."""
+        if user_input is not None:
+            return self.async_create_entry(
+                data={**user_input, CONF_TRANSPORT_MODE: TRANSPORT_BLE, CONF_TELEMETRY_ONLY: True}
+            )
+
+        current_scan = self._entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        current_combine = self._entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
+                    vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
+                ),
+                vol.Required(CONF_COMBINE_WINDOWS, default=current_combine): bool,
+            }
+        )
+        return self.async_show_form(step_id="offline", data_schema=schema)

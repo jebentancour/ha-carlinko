@@ -266,5 +266,24 @@ class CloudDefenseInDepth(unittest.TestCase):
         self.assertTrue(ble.is_status_body(STATUS_BYTES))
 
 
+
+class DeviceName(unittest.TestCase):
+    def test_normalize_accepts_full_name_or_serial_tail(self):
+        self.assertEqual(ble.normalize_device_name("CHR12345678"), "CHR12345678")
+        self.assertEqual(ble.normalize_device_name(" chr1234ABCD "), "CHR1234ABCD")
+        self.assertEqual(ble.normalize_device_name("12345678"), "CHR12345678")
+
+    def test_normalize_rejects_other_lengths_and_characters(self):
+        for text in ("", "1234567", "123456789", "CHR1234567", "CHR12-45678", "XYZ12345678"):
+            self.assertIsNone(ble.normalize_device_name(text), text)
+
+    def test_normalized_name_matches_the_name_from_the_serial(self):
+        self.assertEqual(ble.normalize_device_name("12345678"), ble.device_name_from_sn("SN0012345678"))
+
+    def test_is_device_name(self):
+        self.assertTrue(ble.is_device_name("CHR12345678"))
+        for name in (None, "", "CHR1234567", "chr12345678", "Phone"):
+            self.assertFalse(ble.is_device_name(name), name)
+
 if __name__ == "__main__":
     unittest.main()
