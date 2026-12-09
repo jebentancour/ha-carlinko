@@ -276,13 +276,25 @@ class Capabilities(unittest.TestCase):
 
 
 class Models(unittest.TestCase):
-    def test_generic_is_a_bev_with_direct_tpms_and_no_controls(self):
+    def test_generic_has_electric_and_fuel_sensors_direct_tpms_and_no_controls(self):
         cfg = capabilities.parse_vehicle_control_config(models.GENERIC.control_config)
         self.assertEqual(cfg.tpms_type, capabilities.TPMS_DIRECT)
         self.assertEqual(cfg.tpms_scale, capabilities.DEFAULT_TPMS_SCALE)
         self.assertTrue(cfg.has_power_consumption)
-        self.assertFalse(cfg.has_fuel_consumption)
+        self.assertTrue(cfg.has_fuel_consumption)
         self.assertEqual(cfg.capabilities, capabilities.ControlCapabilities())
+
+    def test_omoda_e5(self):
+        cfg = capabilities.parse_vehicle_control_config(models.OMODA_E5.control_config)
+        self.assertEqual(cfg.tpms_type, capabilities.TPMS_DIRECT)
+        self.assertEqual(cfg.tpms_scale, 1.373)
+        self.assertTrue(cfg.has_power_consumption)
+        self.assertFalse(cfg.has_fuel_consumption)
+        self.assertEqual((cfg.ac_temp_min, cfg.ac_temp_max, cfg.ac_temp_step), (15, 31, 1))
+        self.assertTrue(cfg.capabilities.lock)
+        self.assertTrue(cfg.capabilities.liftgate)
+        self.assertTrue(cfg.capabilities.sunroof_tilt)
+        self.assertFalse(cfg.capabilities.ac_rear_heater)
 
     def test_unknown_key_falls_back_to_generic(self):
         self.assertIs(models.get_model("nope"), models.GENERIC)

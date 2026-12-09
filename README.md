@@ -106,7 +106,8 @@ cloud. The car must be in range of a Home Assistant Bluetooth adapter.
    serial number — or just those 8 characters. Leave it empty to pick from the cars Home
    Assistant currently sees over Bluetooth.
 2. Pick the model. The model sets the car's features (powertrain, tyre-pressure sensors) that
-   the account would otherwise provide; choose **Generic** if yours isn't listed.
+   the account would otherwise provide; choose **Generic** if yours isn't listed. See the
+   [available models](OFFLINE_MODELS.md), and open an issue or pull request to add yours.
 
 Without an account there is no VIN or user to authorize commands, so the car can't be
 controlled and the cloud isn't used: the entry is fixed to **Bluetooth only** and
