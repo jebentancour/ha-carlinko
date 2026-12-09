@@ -33,7 +33,7 @@ from .const import (
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
-from .cover import WINDOW_KEYS
+from .cover import WINDOW_KEYS, WINDOWS_KEY
 
 
 def _tyre_warning(states: list[str | None] | None) -> bool | None:
@@ -109,7 +109,7 @@ def _window_open(state: str | None) -> bool | None:
     return None if state is None else state != "closed"
 
 
-# Per-window state, used when the windows are combined into a single cover.
+# Per-window state, used when there are no per-window covers to carry it.
 WINDOW_SENSORS: tuple[CarLinkoBinarySensorDescription, ...] = tuple(
     CarLinkoBinarySensorDescription(
         key=key,
@@ -118,6 +118,15 @@ WINDOW_SENSORS: tuple[CarLinkoBinarySensorDescription, ...] = tuple(
         value_fn=lambda d, key=key: _window_open(d.get(key)),
     )
     for key in WINDOW_KEYS
+)
+
+# The four windows as one, used in telemetry-only mode when the windows are combined (there is no
+# combined cover then): open if any window is not closed.
+WINDOWS_SENSOR = CarLinkoBinarySensorDescription(
+    key=WINDOWS_KEY,
+    translation_key=WINDOWS_KEY,
+    device_class=BinarySensorDeviceClass.WINDOW,
+    value_fn=lambda d: _window_open(d.get(WINDOWS_KEY)),
 )
 
 
@@ -132,13 +141,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     ]
     vehicle_id = entry.data[CONF_VEHICLE_ID]
     registry = er.async_get(hass)
-    if entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS):
-        entities += [CarLinkoBinarySensor(coordinator, entry, desc) for desc in WINDOW_SENSORS]
+    combine = entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
+    if coordinator.telemetry_only:
+        # No window covers: these sensors carry the state, combined or per window.
+        window_sensors = (WINDOWS_SENSOR,) if combine else WINDOW_SENSORS
     else:
-        # Per-window covers carry the state: drop the sensors left over from the combined layout.
-        for desc in WINDOW_SENSORS:
-            if entity_id := registry.async_get_entity_id("binary_sensor", DOMAIN, f"{vehicle_id}_{desc.key}"):
-                registry.async_remove(entity_id)
+        # The combined cover gets per-window sensors; per-window covers carry the state themselves.
+        window_sensors = WINDOW_SENSORS if combine else ()
+    entities += [CarLinkoBinarySensor(coordinator, entry, desc) for desc in window_sensors]
+    # Drop the window sensors left over from another layout.
+    for desc in (*WINDOW_SENSORS, WINDOWS_SENSOR):
+        if desc in window_sensors:
+            continue
+        if entity_id := registry.async_get_entity_id("binary_sensor", DOMAIN, f"{vehicle_id}_{desc.key}"):
+            registry.async_remove(entity_id)
     # "At home" presence = car in BLE range; only when BLE is enabled.
     if entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE) != TRANSPORT_CLOUD:
         entities.append(CarLinkoPresenceSensor(coordinator, entry))

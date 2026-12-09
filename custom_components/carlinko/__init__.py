@@ -82,6 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await _setup_ble_transport(hass, entry, client, vin, user_id, telemetry_only)
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
+    coordinator.telemetry_only = telemetry_only
     await coordinator.async_config_entry_first_refresh()
 
     # Save the config the cloud sent this start (only when it changed) as the next offline fallback.

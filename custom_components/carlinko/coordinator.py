@@ -38,8 +38,9 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
         self._last_odometer_at: float | None = None
-        # Platforms set up for this entry (filled in by __init__.py).
+        # Platforms set up for this entry and whether controls are off (filled in by __init__.py).
         self.platforms: list[str] = []
+        self.telemetry_only = False
         interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         super().__init__(
             hass,

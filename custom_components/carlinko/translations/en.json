@@ -70,7 +70,7 @@
         },
         "data_description": {
           "transport_mode": "Cloud only uses the CarLinko cloud. Bluetooth and cloud uses Bluetooth when the vehicle is in range of a Home Assistant Bluetooth adapter and falls back to the cloud when it is out of range. Bluetooth only never uses the cloud — for when the cloud account is not enabled. Sensors never go backwards: a reading is only accepted if its odometer is at least the last one seen.",
-          "combine_windows": "Show the four windows as a single Windows entity: closed only when all four are closed, open when any is open, and vented otherwise. Each window then gets its own read-only sensor. The commands always move all four windows.",
+          "combine_windows": "Show the four windows as a single Windows entity: closed only when all four are closed, open when any is open, and vented otherwise. Each window then gets its own read-only sensor. The commands always move all four windows. In telemetry-only mode, a single read-only Windows sensor (open when any window is open) replaces the four per-window sensors.",
           "telemetry_only": "Only read the vehicle's data. No control entities are created and every control command is refused."
         }
       }
@@ -148,7 +148,8 @@
       "window_front_left": { "name": "Window Front Left" },
       "window_front_right": { "name": "Window Front Right" },
       "window_rear_left": { "name": "Window Rear Left" },
-      "window_rear_right": { "name": "Window Rear Right" }
+      "window_rear_right": { "name": "Window Rear Right" },
+      "windows": { "name": "Windows" }
     },
     "image": {
       "front": { "name": "Front" },

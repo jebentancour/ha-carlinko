@@ -109,6 +109,8 @@ different region — try another one from the list.
     available). Commands and telemetry need the car in BLE range.
 - **Telemetry only** — read the car's data without controlling it: no control entities are
   created and every command is refused.
+  Window state then comes from read-only sensors: one per window, or a single Windows
+  sensor (open when any window is open) with *Combine windows into one entity*.
 
 ## Bluetooth (local control & telemetry)
 
