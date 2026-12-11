@@ -168,6 +168,19 @@ class _ScriptedSession:
         return STATUS_BYTES
 
 
+class AdvertisementMaxAge(unittest.TestCase):
+    """A car that stopped advertising is out of range well before Home Assistant forgets it."""
+
+    def test_floor_without_learned_interval(self):
+        self.assertEqual(ble.advertisement_max_age(None), 60)
+
+    def test_floor_for_a_fast_advertiser(self):
+        self.assertEqual(ble.advertisement_max_age(1.0), 60)
+
+    def test_slow_advertiser_gets_three_intervals(self):
+        self.assertEqual(ble.advertisement_max_age(30.0), 90)
+
+
 class SendControlOutcome(unittest.TestCase):
     """Only a failure before the control is written may be resent over the cloud."""
 

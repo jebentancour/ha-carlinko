@@ -101,6 +101,17 @@ def is_query_reply(opcode: int, body: bytes, crc_ok: bool) -> bool:
     return crc_ok and len(body) >= QUERY_REPLY_MIN_LEN and body[0] == opcode
 
 _CONNECT_TIMEOUT = 20.0
+# Total time for every connect attempt together; the retries otherwise run past a minute.
+_CONNECT_BUDGET = 45.0
+# Home Assistant keeps a device as connectable for minutes after its last advertisement, so a car
+# that drove off is still offered. An advertisement older than this means the car is out of range.
+_ADVERTISEMENT_MAX_AGE = 60.0
+_ADVERTISEMENT_MAX_AGE_INTERVALS = 3
+
+
+def advertisement_max_age(learned_interval: float | None) -> float:
+    """Oldest last advertisement still taken as in range, given the learned advertising interval."""
+    return max(_ADVERTISEMENT_MAX_AGE, _ADVERTISEMENT_MAX_AGE_INTERVALS * (learned_interval or 0))
 
 
 class CarLinkoBleError(Exception):
@@ -308,6 +319,28 @@ class _Session:
         return enrol_accepted(body)
 
 
+def _last_advertisement(hass: HomeAssistant, address: str):
+    """The last connectable advertisement from ``address`` and its age in seconds, or (None, None)."""
+    from homeassistant.components import bluetooth
+
+    info = bluetooth.async_last_service_info(hass, address, connectable=True)
+    if info is None:
+        return None, None
+    return info, bluetooth.MONOTONIC_TIME() - info.time
+
+
+def _in_range(hass: HomeAssistant, address: str, age: float) -> bool:
+    from homeassistant.components import bluetooth
+
+    return age <= advertisement_max_age(bluetooth.async_get_learned_advertising_interval(hass, address))
+
+
+def async_in_range(hass: HomeAssistant, address: str) -> bool:
+    """Whether the car advertised recently enough to be in BLE range."""
+    _info, age = _last_advertisement(hass, address)
+    return age is not None and _in_range(hass, address, age)
+
+
 @asynccontextmanager
 async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIterator[_Session]:
     """Open a short-lived connection, yield a ready session, and always disconnect afterwards.
@@ -315,11 +348,11 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
     The car accepts only one BLE client, so we connect, work and disconnect quickly, leaving it
     free for other clients between polls.
     """
-    from homeassistant.components import bluetooth
-
-    device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
-    if device is None:
+    info, age = _last_advertisement(hass, address)
+    if info is None:
         raise CarLinkoBleUnavailable(f"{address} not in BLE range")
+    if not _in_range(hass, address, age):
+        raise CarLinkoBleUnavailable(f"{address} not in BLE range (last advertisement {age:.0f}s ago)")
 
     from bleak_retry_connector import (
         BleakClientWithServiceCache,
@@ -327,12 +360,15 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
     )
 
     try:
-        client = await establish_connection(
-            BleakClientWithServiceCache,
-            device,
-            device_name_from_sn(device_sn),
-            timeout=_CONNECT_TIMEOUT,
-        )
+        async with asyncio.timeout(_CONNECT_BUDGET):
+            client = await establish_connection(
+                BleakClientWithServiceCache,
+                info.device,
+                device_name_from_sn(device_sn),
+                timeout=_CONNECT_TIMEOUT,
+            )
+    except TimeoutError as err:
+        raise CarLinkoBleUnavailable(f"connect to {address} timed out after {_CONNECT_BUDGET:.0f}s") from err
     except Exception as err:
         raise CarLinkoBleUnavailable(f"connect to {address} failed: {err}") from err
 

@@ -6,7 +6,6 @@ import time
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -14,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import CarLinkoClient
+from .ble import async_in_range
 from .blob import decode_control_config, odometer_gate
 from .cloud import CarLinkoAuthError, CarLinkoConnectionError
 from .const import (
@@ -53,7 +53,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Whether the car is currently in BLE range (i.e. 'home'). False if no BLE address known."""
         if not self._ble_address:
             return False
-        return bluetooth.async_address_present(self.hass, self._ble_address, connectable=True)
+        return async_in_range(self.hass, self._ble_address)
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
