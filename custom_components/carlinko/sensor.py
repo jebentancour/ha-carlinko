@@ -313,11 +313,12 @@ class CarLinkoFirmwareSensor(_CarLinkoEntityBase, SensorEntity):
 
 
 class CarLinkoLastReadingSensor(_CarLinkoEntityBase, SensorEntity):
-    """When the last telemetry reading was accepted (BLE or cloud); stays put while the car is unreachable."""
+    """When the last telemetry reading was accepted (BLE, cloud or WebSocket); stays put while the car is unreachable."""
 
     _attr_translation_key = "last_reading"
     _attr_icon = "mdi:clock-check-outline"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
