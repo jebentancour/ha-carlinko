@@ -176,7 +176,18 @@
           "cloud": "Cloud",
           "ble": "Bluetooth"
         }
-      }
+      },
+      "ws_status": {
+        "name": "WebSocket Status",
+        "state": {
+          "connecting": "Connecting",
+          "connected": "Connected",
+          "login_failed": "Login Failed",
+          "disconnected": "Disconnected"
+        }
+      },
+      "ws_last_push": { "name": "WebSocket Last Push" },
+      "cellular_signal": { "name": "Cellular Signal" }
     },
     "binary_sensor": {
       "online": { "name": "Online" },

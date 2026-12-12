@@ -23,6 +23,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
+from .ws_monitor import WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,6 +39,8 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
         self._last_odometer_at: float | None = None
+        # Log-only WebSocket monitor, set by __init__.py for cloud-enabled transports.
+        self.ws_monitor: WebSocketMonitor | None = None
         # Platforms set up for this entry and whether controls are off (filled in by __init__.py).
         self.platforms: list[str] = []
         self.telemetry_only = False

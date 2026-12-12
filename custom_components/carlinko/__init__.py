@@ -36,6 +36,7 @@ from .const import (
 )
 from .coordinator import CarLinkoCoordinator
 from .models import get_model
+from .ws_monitor import WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +107,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.telemetry_only = telemetry_only
     await coordinator.async_config_entry_first_refresh()
 
+    if transport_mode != TRANSPORT_BLE:
+        coordinator.ws_monitor = WebSocketMonitor(
+            client._cloud,
+            entry.data.get(CONF_REGION, DEFAULT_REGION),
+            entry.data[CONF_VEHICLE_ID],
+            entry.data[CONF_DEVICE_SN],
+        )
+
     # Save the config the cloud sent this start (only when it changed) as the next offline fallback.
     raw = client.control_config_raw
     if raw is not None and raw != entry.data.get(CONF_CONTROL_CONFIG):
@@ -118,6 +127,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.platforms = _platforms(entry)
     await hass.config_entries.async_forward_entry_setups(entry, coordinator.platforms)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    if coordinator.ws_monitor is not None:
+        entry.async_create_background_task(hass, coordinator.ws_monitor.run(), f"{DOMAIN} WebSocket monitor")
     return True
 
 

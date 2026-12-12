@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     PERCENTAGE,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
     UnitOfElectricPotential,
     UnitOfLength,
@@ -42,6 +43,7 @@ from .const import (
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
+from .ws_monitor import STATUSES, WebSocketMonitor
 
 TYRE_POSITIONS = ("front_left", "front_right", "rear_left", "rear_right")
 
@@ -229,6 +231,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entities.append(CarLinkoDataSourceSensor(coordinator, entry))
     entities.append(CarLinkoFirmwareSensor(coordinator, entry))
     entities.append(CarLinkoLastReadingSensor(coordinator, entry))
+    if (monitor := coordinator.ws_monitor) is not None:
+        entities += [
+            CarLinkoWsStatusSensor(coordinator, entry, monitor),
+            CarLinkoWsLastPushSensor(coordinator, entry, monitor),
+            CarLinkoWsCellularSignalSensor(coordinator, entry, monitor),
+        ]
     async_add_entities(entities)
 
 
@@ -376,3 +384,61 @@ class CarLinkoTyreStateSensor(_CarLinkoEntityBase, SensorEntity):
         if not values or self._wheel_idx >= len(values):
             return None
         return values[self._wheel_idx]
+
+
+class _CarLinkoWsSensor(_CarLinkoEntityBase, SensorEntity):
+    """Diagnostic state of the WebSocket monitor, refreshed by the monitor itself."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _key: str
+
+    def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry, monitor: WebSocketMonitor) -> None:
+        super().__init__(coordinator, entry)
+        self._monitor = monitor
+        self._attr_translation_key = self._key
+        self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_{self._key}"
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._monitor.add_listener(self.async_write_ha_state))
+
+
+class CarLinkoWsStatusSensor(_CarLinkoWsSensor):
+    _key = "ws_status"
+    _attr_icon = "mdi:web"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATUSES
+
+    @property
+    def native_value(self) -> str:
+        return self._monitor.status
+
+
+class CarLinkoWsLastPushSensor(_CarLinkoWsSensor):
+    """When the server last pushed a status frame nobody asked for."""
+
+    _key = "ws_last_push"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> Any:
+        return self._monitor.last_push
+
+
+class CarLinkoWsCellularSignalSensor(_CarLinkoWsSensor):
+    """T-box cellular signal estimated in dBm from the keepalive reply (CSQ 0-31 kept as an attribute)."""
+
+    _key = "cellular_signal"
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self) -> int | None:
+        csq = self._monitor.cellular_signal
+        return -113 + 2 * csq if csq is not None and 0 <= csq <= 31 else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        csq = self._monitor.cellular_signal
+        return {} if csq is None else {"csq": csq}
