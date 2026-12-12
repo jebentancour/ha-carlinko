@@ -64,6 +64,10 @@ TRANSPORT_BLE = "ble"  # BLE only
 TRANSPORT_MODES: tuple[str, ...] = (TRANSPORT_CLOUD, TRANSPORT_BLE_CLOUD, TRANSPORT_BLE)
 DEFAULT_TRANSPORT_MODE = TRANSPORT_CLOUD
 
+# Keep the cloud WebSocket open; needs a transport that uses the cloud.
+CONF_WEBSOCKET = "websocket"
+DEFAULT_WEBSOCKET = False
+
 # Cloud response codes that mean the T-box has no cellular link (BLE may still reach it).
 CODES_DEVICE_OFFLINE: frozenset[str] = frozenset({"50043", "50008"})
 

@@ -26,9 +26,11 @@ from .const import (
     CONF_USER_ID,
     CONF_VEHICLE_ID,
     CONF_VIN,
+    CONF_WEBSOCKET,
     DEFAULT_REGION,
     DEFAULT_TELEMETRY_ONLY,
     DEFAULT_TRANSPORT_MODE,
+    DEFAULT_WEBSOCKET,
     DOMAIN,
     SETUP_OFFLINE,
     TRANSPORT_BLE,
@@ -36,7 +38,7 @@ from .const import (
 )
 from .coordinator import CarLinkoCoordinator
 from .models import get_model
-from .ws_monitor import WebSocketMonitor
+from .ws_monitor import WEBSOCKET_SENSOR_KEYS, WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -107,7 +109,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.telemetry_only = telemetry_only
     await coordinator.async_config_entry_first_refresh()
 
-    if transport_mode != TRANSPORT_BLE:
+    if not _websocket(entry, transport_mode):
+        _remove_websocket_entities(hass, entry)
+    else:
         coordinator.ws_monitor = WebSocketMonitor(
             client._cloud,
             entry.data.get(CONF_REGION, DEFAULT_REGION),
@@ -131,6 +135,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if coordinator.ws_monitor is not None:
         entry.async_create_background_task(hass, coordinator.ws_monitor.run(), f"{DOMAIN} WebSocket monitor")
     return True
+
+
+def _websocket(entry: ConfigEntry, transport_mode: str) -> bool:
+    return transport_mode != TRANSPORT_BLE and entry.options.get(CONF_WEBSOCKET, DEFAULT_WEBSOCKET)
+
+
+def _remove_websocket_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop the WebSocket sensors left in the registry from before the WebSocket was turned off."""
+    registry = er.async_get(hass)
+    suffixes = tuple(f"_{key}" for key in WEBSOCKET_SENSOR_KEYS)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.unique_id.endswith(suffixes):
+            registry.async_remove(entity.entity_id)
 
 
 def _remove_control_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:

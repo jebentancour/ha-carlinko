@@ -47,11 +47,13 @@ from .const import (
     CONF_VEHICLE_MODEL,
     CONF_VEHICLE_PLATE,
     CONF_VIN,
+    CONF_WEBSOCKET,
     DEFAULT_COMBINE_WINDOWS,
     DEFAULT_REGION,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TELEMETRY_ONLY,
     DEFAULT_TRANSPORT_MODE,
+    DEFAULT_WEBSOCKET,
     DOMAIN,
     MIN_SCAN_INTERVAL,
     REGIONS,
@@ -317,13 +319,19 @@ class CarLinkoOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> Any:
         if self._entry.data.get(CONF_SETUP_MODE) == SETUP_OFFLINE:
             return await self.async_step_offline(user_input)
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            if user_input.get(CONF_WEBSOCKET) and user_input.get(CONF_TRANSPORT_MODE) == TRANSPORT_BLE:
+                errors[CONF_WEBSOCKET] = "websocket_needs_cloud"
+            else:
+                return self.async_create_entry(data=user_input)
 
-        current_scan = self._entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        current_transport = self._entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
-        current_combine = self._entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
-        current_telemetry_only = self._entry.options.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
+        values = {**self._entry.options, **(user_input or {})}
+        current_scan = values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        current_transport = values.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
+        current_combine = values.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
+        current_telemetry_only = values.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
+        current_websocket = values.get(CONF_WEBSOCKET, DEFAULT_WEBSOCKET)
         schema = vol.Schema(
             {
                 vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
@@ -338,9 +346,10 @@ class CarLinkoOptionsFlow(OptionsFlow):
                 ),
                 vol.Required(CONF_COMBINE_WINDOWS, default=current_combine): bool,
                 vol.Required(CONF_TELEMETRY_ONLY, default=current_telemetry_only): bool,
+                vol.Required(CONF_WEBSOCKET, default=current_websocket): bool,
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
     async def async_step_offline(self, user_input: dict[str, Any] | None = None) -> Any:
         """No account: Bluetooth only and telemetry only are fixed, so only the rest is offered."""

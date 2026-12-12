@@ -37,6 +37,9 @@ STATUS_LOGIN_FAILED = "login_failed"
 STATUS_DISCONNECTED = "disconnected"
 STATUSES = [STATUS_CONNECTING, STATUS_CONNECTED, STATUS_LOGIN_FAILED, STATUS_DISCONNECTED]
 
+# Translation keys of the diagnostic sensors fed by the monitor (also their unique-id suffixes).
+WEBSOCKET_SENSOR_KEYS = ("ws_status", "ws_last_push", "cellular_signal")
+
 
 class WebSocketMonitor:
     """Hold one socket open and log every frame; reconnect when a keepalive goes unanswered."""

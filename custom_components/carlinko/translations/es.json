@@ -110,14 +110,19 @@
           "scan_interval": "Intervalo de consulta (segundos)",
           "transport_mode": "Transporte",
           "combine_windows": "Combinar ventanas en una sola entidad",
-          "telemetry_only": "Solo telemetría"
+          "telemetry_only": "Solo telemetría",
+          "websocket": "WebSocket"
         },
         "data_description": {
           "transport_mode": "Solo nube usa la nube de CarLinko. Bluetooth y nube usa Bluetooth cuando el vehículo está en rango de un adaptador Bluetooth de Home Assistant y recurre a la nube cuando está fuera de rango. Solo Bluetooth nunca usa la nube — para cuando la cuenta de nube no está habilitada. Los sensores no retroceden: un dato se acepta solo si su odómetro es igual o mayor al último visto.",
           "combine_windows": "Muestra las cuatro ventanas como una sola entidad Ventanas: cerrada solo cuando las cuatro están cerradas, abierta cuando alguna está abierta, y ventilando en los demás casos. Cada ventana pasa a tener su propio sensor de solo lectura. Los comandos siempre mueven las cuatro ventanas. En modo solo telemetría, un único sensor Ventanas de solo lectura (abierto si alguna ventana está abierta) reemplaza a los cuatro sensores por ventana.",
-          "telemetry_only": "Solo lee los datos del vehículo. No se crean entidades de control y se rechaza todo comando."
+          "telemetry_only": "Solo lee los datos del vehículo. No se crean entidades de control y se rechaza todo comando.",
+          "websocket": "Mantiene abierta una conexión al WebSocket de la nube de CarLinko y muestra su estado, el último push y la señal celular como sensores de diagnóstico. Requiere el transporte Solo nube o Bluetooth y nube."
         }
       }
+    },
+    "error": {
+      "websocket_needs_cloud": "El WebSocket requiere el transporte Solo nube o Bluetooth y nube."
     }
   },
   "entity": {
