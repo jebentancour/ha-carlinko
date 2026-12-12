@@ -29,7 +29,8 @@ alongside the rest of your home.
     tyre status (normal / insufficient / incompatible / under-inflated) and a tyre warning
   - Online / offline status of the car's connectivity module, and its firmware version
   - Vehicle photos (front, side, top) from your CarLinko account
-  - Data source (cloud / Bluetooth) and an "at home" presence sensor when Bluetooth is enabled
+  - Data source (Cloud Pull / Cloud Push / Bluetooth Pull) and an "at home" presence sensor
+    when Bluetooth is enabled
   - Time of the last reading, to tell fresh values from ones held while the car is unreachable
 - **Remote controls**
   - Lock / unlock
@@ -47,6 +48,9 @@ alongside the rest of your home.
   adapter, commands and telemetry can go directly to the car over BLE: either alongside the
   cloud (Bluetooth in range, cloud when out of range) or Bluetooth-only for when the cloud
   account isn't available. See [Bluetooth](#bluetooth-local-control--telemetry).
+- **Live updates (optional)** — the CarLinko WebSocket pushes each change while the car is
+  awake, so doors, lock, speed and the rest update within seconds instead of at the next poll.
+  See [WebSocket](#websocket-live-updates).
 - **Clear feedback** — when the car refuses a command, Home Assistant tells you why (a door
   is open, the vehicle is on…).
 - **Translations** — English and Spanish, including entity names and error messages.
@@ -130,6 +134,9 @@ photos aren't available.
   created and every command is refused.
   Window state then comes from read-only sensors: one per window, or a single Windows
   sensor (open when any window is open) with *Combine windows into one entity*.
+- **WebSocket** — receive the car's changes as they happen (off by default). Needs the
+  *Cloud only* or *Bluetooth and cloud* transport. See [WebSocket](#websocket-live-updates),
+  including its security warning.
 
 ## Bluetooth (local control & telemetry)
 
@@ -151,10 +158,33 @@ absent.
   is accepted only if its odometer is at least the last one seen. So a stale cloud reply (for
   example after you drive out of Bluetooth range) is ignored instead of snapping the battery
   and other sensors back to an old value.
-- **Entities:** a *Data Source* diagnostic sensor shows whether the current state came from the
-  cloud or Bluetooth, and an *At Home* presence sensor turns on while the car is in BLE range.
+- **Entities:** a *Data Source* diagnostic sensor shows where the current state came from
+  (*Cloud Pull*, *Cloud Push* or *Bluetooth Pull*), and an *At Home* presence sensor is on while
+  the car is in BLE range. The car counts as out of range once it hasn't advertised for a
+  minute, so after you drive off the next poll goes straight to the cloud.
 - **Requirements:** a working Bluetooth adapter or ESPHome Bluetooth proxy within range of
   where the car is parked, and the Home Assistant **Bluetooth** integration set up.
+
+## WebSocket (live updates)
+
+> **Warning:** in testing, the WebSocket CarLinko exposes is plain text, without encryption, and
+> your account's session token is sent over it. It can expose your credentials to anyone on the
+> network path. Turn it on at your own risk.
+
+With **Configure → WebSocket** on, the integration keeps a connection open to the CarLinko
+cloud WebSocket. While the car is awake it pushes every change — unlocking, a door opening,
+the ignition, speed, odometer, tyres — every couple of seconds, and the entities update right
+away instead of waiting for the next poll. Short events that fall between two polls, like
+unlocking the car for a minute, are no longer missed.
+
+- **Same checks as a poll:** each push must have a valid status shape, plausible values and an
+  odometer at least the last one seen. The frame the car sends while waking up (ranges at 0)
+  is dropped.
+- **Polling continues:** the car pushes nothing while it sleeps, so polls keep the parked state
+  fresh. Each accepted push restarts the poll timer, so there are few polls while driving.
+- **Entities:** *Data Source* shows *Cloud Push* when the state came from the WebSocket, and
+  diagnostic sensors show the WebSocket status, the time of the last push and the cellular
+  signal of the car's connectivity module. Turning the option off removes them.
 
 ## Using the controls
 
@@ -183,8 +213,9 @@ absent.
 
 ## Known limitations
 
-- Polling, not streaming: whether over the cloud or Bluetooth, the car is read once per poll
-  interval, so a drive is recorded as one data point per interval rather than a continuous stream.
+- Without the WebSocket, the car is read once per poll interval, whether over the cloud or
+  Bluetooth, so a drive is recorded as one data point per interval rather than a continuous
+  stream. The WebSocket fixes this, with the security trade-off described above.
 - Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and the car
   accepts a single BLE client at a time — if the official app is connected, Home Assistant waits.
 - There's no per-window control (see above).
@@ -193,9 +224,11 @@ absent.
 ## Security & privacy
 
 Your credentials are stored only in Home Assistant's own config entry storage and are sent
-only to CarLinko's servers over HTTPS — exactly like the official app. There is no
-third-party backend, no analytics and no telemetry sent anywhere else. Use this integration
-only with your own account and car.
+only to CarLinko's servers over HTTPS — exactly like the official app. The one exception is the
+optional [WebSocket](#websocket-live-updates), which CarLinko serves without encryption: it
+sends the session token in plain text, and it is off by default. There is no third-party
+backend, no analytics and no telemetry sent anywhere else. Use this integration only with your
+own account and car.
 
 ## AI disclaimer
 
