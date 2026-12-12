@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator: polls CarLinko telemetry (BLE first, then cloud) with an odometer freshness gate."""
+"""DataUpdateCoordinator: polls CarLinko telemetry (BLE first, then cloud) and takes WebSocket pushes, with an odometer freshness gate."""
 from __future__ import annotations
 
 import logging
@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -39,7 +39,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
         self._last_odometer_at: float | None = None
-        # Log-only WebSocket monitor, set by __init__.py for cloud-enabled transports.
+        # WebSocket monitor feeding async_handle_push, set by __init__.py when the WebSocket is on.
         self.ws_monitor: WebSocketMonitor | None = None
         # Platforms set up for this entry and whether controls are off (filled in by __init__.py).
         self.platforms: list[str] = []
@@ -82,6 +82,20 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous["ble_present"] = ble_present
             return previous
 
+        return self._accept(state, ble_present)
+
+    @callback
+    def async_handle_push(self, blob: str) -> None:
+        """Apply a status blob pushed on the WebSocket if it passes the same checks as a poll."""
+        state = self.client.decode_push(blob)
+        if state is None or self.data is None:
+            return
+        accepted = self._accept(state, self._ble_present())
+        if accepted is state:
+            self.async_set_updated_data(accepted)
+
+    def _accept(self, state: dict[str, Any], ble_present: bool) -> dict[str, Any]:
+        """The new state if its odometer passes the freshness gate, otherwise the last values held."""
         odometer = state.get("odometer_km")
         now = time.monotonic()
         elapsed = now - self._last_odometer_at if self._last_odometer_at is not None else 0

@@ -117,6 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry.data.get(CONF_REGION, DEFAULT_REGION),
             entry.data[CONF_VEHICLE_ID],
             entry.data[CONF_DEVICE_SN],
+            on_status=coordinator.async_handle_push,
         )
 
     # Save the config the cloud sent this start (only when it changed) as the next offline fallback.

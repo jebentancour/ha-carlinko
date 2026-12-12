@@ -1,6 +1,5 @@
-"""Monitor for the CarLinko :4002 WebSocket: logs every frame and exposes diagnostic state.
-
-It never feeds the coordinator.
+"""Monitor for the CarLinko :4002 WebSocket: logs every frame, exposes diagnostic state and hands
+every pushed status blob (``action:6``) to ``on_status``.
 """
 from __future__ import annotations
 
@@ -50,8 +49,10 @@ class WebSocketMonitor:
         region: str,
         vehicle_id: str,
         device_sn: str,
+        on_status: Callable[[str], None],
     ) -> None:
         self._cloud = cloud
+        self._on_status = on_status
         self._region = region
         self._vehicle_id = vehicle_id
         self._device_sn = device_sn
@@ -205,9 +206,15 @@ class WebSocketMonitor:
         if action == ACTION_STATUS and isinstance(data, str):
             _LOGGER.debug("WS action:6 %s %s", _origin(payload.get("msg")), self._diff(data))
             self._last_blob = data
+            # The reply to our own action:6 is the cloud's cached blob, which can be older than a
+            # BLE read with the same odometer; only a push is the car's current state.
             if payload.get("msg") == MSG_PUSH:
                 self.last_push = datetime.now(timezone.utc)
                 self._notify()
+                try:
+                    self._on_status(data)
+                except Exception:  # a bad frame must not end the session
+                    _LOGGER.warning("WebSocket status could not be applied", exc_info=True)
 
     def _diff(self, blob: str) -> str:
         try:

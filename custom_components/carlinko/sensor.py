@@ -227,7 +227,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             )
         )
     # Which transport the current state came from — only meaningful once BLE is in the mix.
-    if entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE) != TRANSPORT_CLOUD:
+    transport_mode = entry.options.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
+    if transport_mode != TRANSPORT_CLOUD or coordinator.ws_monitor is not None:
         entities.append(CarLinkoDataSourceSensor(coordinator, entry))
     entities.append(CarLinkoFirmwareSensor(coordinator, entry))
     entities.append(CarLinkoLastReadingSensor(coordinator, entry))
@@ -274,7 +275,7 @@ class CarLinkoSensor(_CarLinkoEntityBase, SensorEntity):
 
 
 class CarLinkoDataSourceSensor(_CarLinkoEntityBase, SensorEntity):
-    """Diagnostic: whether the current state arrived over the cloud or BLE."""
+    """Diagnostic: whether the current state arrived over the cloud, BLE or the WebSocket."""
 
     _attr_translation_key = "data_source"
     _attr_icon = "mdi:transit-connection-variant"
@@ -283,7 +284,7 @@ class CarLinkoDataSourceSensor(_CarLinkoEntityBase, SensorEntity):
 
     def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
-        self._attr_options = ["cloud", "ble"]
+        self._attr_options = ["cloud", "ble", "websocket"]
         self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_data_source"
 
     @property

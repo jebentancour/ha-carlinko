@@ -59,7 +59,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 # Source tag -> name used in log messages.
-_LABEL = {"ble": "BLE", "cloud": "Cloud"}
+_LABEL = {"ble": "BLE", "cloud": "Cloud", "websocket": "WebSocket"}
 
 # How long a status blob read back right after a control stays usable for the follow-up poll.
 _FRESH_BLOB_TTL = 20.0
@@ -429,7 +429,15 @@ class CarLinkoClient:
 
     def _decode_fresh_blob(self, blob: str, source: str) -> dict[str, Any] | None:
         """Decode a status blob a just-completed control read back (last-known firmware, no app gate)."""
-        _LOGGER.debug("%s telemetry after control: 77=%s", _LABEL[source], blob)
+        return self._decode_status(blob, source, f"{_LABEL[source]} telemetry after control")
+
+    def decode_push(self, blob: str) -> dict[str, Any] | None:
+        """Decode a status blob pushed on the WebSocket, tagged source='websocket'."""
+        return self._decode_status(blob, "websocket", "WebSocket telemetry")
+
+    def _decode_status(self, blob: str, source: str, label: str) -> dict[str, Any] | None:
+        """Decode a bare status blob (last-known firmware, no app gate); None if it shouldn't be trusted."""
+        _LOGGER.debug("%s: 77=%s", label, blob)
         try:
             raw = bytes.fromhex(blob)
         except ValueError:
@@ -438,7 +446,7 @@ class CarLinkoClient:
             return None
         data = decode_blob(blob, self._control_config)
         if not data or not is_plausible(data, self._control_config):
-            _LOGGER.debug("%s telemetry after control: implausible status; dropped", _LABEL[source])
+            _LOGGER.debug("%s: implausible status; dropped", label)
             return None
         data.update(decode_control_config(self._control_config))
         data["fw_version"] = self._last_fw

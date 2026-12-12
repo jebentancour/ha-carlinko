@@ -179,7 +179,8 @@
         "name": "Data Source",
         "state": {
           "cloud": "Cloud",
-          "ble": "Bluetooth"
+          "ble": "Bluetooth",
+          "websocket": "WebSocket"
         }
       },
       "ws_status": {
