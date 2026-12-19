@@ -29,7 +29,7 @@ alongside the rest of your home.
     tyre status (normal / insufficient / incompatible / under-inflated) and a tyre warning
   - Online / offline status of the car's connectivity module, and its firmware version
   - Vehicle photos (front, side, top) from your CarLinko account
-  - Data source (Cloud Pull / Cloud Push / Bluetooth Pull) and an "at home" presence sensor
+  - Data source (Cloud / WebSocket / Bluetooth) and an "at home" presence sensor
     when Bluetooth is enabled
   - Time of the last reading, to tell fresh values from ones held while the car is unreachable
 - **Remote controls**
@@ -159,7 +159,7 @@ absent.
   example after you drive out of Bluetooth range) is ignored instead of snapping the battery
   and other sensors back to an old value.
 - **Entities:** a *Data Source* diagnostic sensor shows where the current state came from
-  (*Cloud Pull*, *Cloud Push* or *Bluetooth Pull*), and an *At Home* presence sensor is on while
+  (*Cloud*, *WebSocket* or *Bluetooth*), and an *At Home* presence sensor is on while
   the car is in BLE range. The car counts as out of range once it hasn't advertised for a
   minute, so after you drive off the next poll goes straight to the cloud.
 - **Requirements:** a working Bluetooth adapter or ESPHome Bluetooth proxy within range of
@@ -182,7 +182,7 @@ unlocking the car for a minute, are no longer missed.
   is dropped.
 - **Polling continues:** the car pushes nothing while it sleeps, so polls keep the parked state
   fresh. Each accepted push restarts the poll timer, so there are few polls while driving.
-- **Entities:** *Data Source* shows *Cloud Push* when the state came from the WebSocket, and
+- **Entities:** *Data Source* shows *WebSocket* when the state came from the WebSocket, and
   diagnostic sensors show the WebSocket status, the time of the last push and the cellular
   signal of the car's connectivity module. Turning the option off removes them.
 
