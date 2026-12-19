@@ -184,7 +184,7 @@
         }
       },
       "ws_status": {
-        "name": "Estado del WebSocket",
+        "name": "WebSocket",
         "state": {
           "connecting": "Conectando",
           "connected": "Conectado",
