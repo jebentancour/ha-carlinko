@@ -25,6 +25,7 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -235,9 +236,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     if (monitor := coordinator.ws_monitor) is not None:
         entities += [
             CarLinkoWsStatusSensor(coordinator, entry, monitor),
-            CarLinkoWsLastPushSensor(coordinator, entry, monitor),
             CarLinkoWsCellularSignalSensor(coordinator, entry, monitor),
         ]
+    # The WebSocket last-push sensor is gone; drop it from the registry.
+    registry = er.async_get(hass)
+    if entity_id := registry.async_get_entity_id("sensor", DOMAIN, f"{entry.data[CONF_VEHICLE_ID]}_ws_last_push"):
+        registry.async_remove(entity_id)
     async_add_entities(entities)
 
 
@@ -414,17 +418,6 @@ class CarLinkoWsStatusSensor(_CarLinkoWsSensor):
     @property
     def native_value(self) -> str:
         return self._monitor.status
-
-
-class CarLinkoWsLastPushSensor(_CarLinkoWsSensor):
-    """When the server last pushed a status frame nobody asked for."""
-
-    _key = "ws_last_push"
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-
-    @property
-    def native_value(self) -> Any:
-        return self._monitor.last_push
 
 
 class CarLinkoWsCellularSignalSensor(_CarLinkoWsSensor):

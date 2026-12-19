@@ -7,7 +7,6 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -37,7 +36,7 @@ STATUS_DISCONNECTED = "disconnected"
 STATUSES = [STATUS_CONNECTING, STATUS_CONNECTED, STATUS_LOGIN_FAILED, STATUS_DISCONNECTED]
 
 # Translation keys of the diagnostic sensors fed by the monitor (also their unique-id suffixes).
-WEBSOCKET_SENSOR_KEYS = ("ws_status", "ws_last_push", "cellular_signal")
+WEBSOCKET_SENSOR_KEYS = ("ws_status", "cellular_signal")
 
 
 class WebSocketMonitor:
@@ -61,7 +60,6 @@ class WebSocketMonitor:
         self._last_blob: str | None = None
 
         self.status = STATUS_DISCONNECTED
-        self.last_push: datetime | None = None
         self.cellular_signal: int | None = None
 
     # ---- listeners for the diagnostic entities ----
@@ -209,8 +207,6 @@ class WebSocketMonitor:
             # The reply to our own action:6 is the cloud's cached blob, which can be older than a
             # BLE read with the same odometer; only a push is the car's current state.
             if payload.get("msg") == MSG_PUSH:
-                self.last_push = datetime.now(timezone.utc)
-                self._notify()
                 try:
                     self._on_status(data)
                 except Exception:  # a bad frame must not end the session

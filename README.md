@@ -183,8 +183,8 @@ unlocking the car for a minute, are no longer missed.
 - **Polling continues:** the car pushes nothing while it sleeps, so polls keep the parked state
   fresh. Each accepted push restarts the poll timer, so there are few polls while driving.
 - **Entities:** *Data Source* shows *WebSocket* when the state came from the WebSocket, and
-  diagnostic sensors show the WebSocket status, the time of the last push and the cellular
-  signal of the car's connectivity module. Turning the option off removes them.
+  diagnostic sensors show the WebSocket status and the cellular signal of the car's connectivity
+  module. Turning the option off removes them.
 
 ## Using the controls
 

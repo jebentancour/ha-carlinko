@@ -50,7 +50,6 @@ class StatusFrames(unittest.TestCase):
     def test_push_is_handed_on(self):
         self.monitor._frame(_status(ws_monitor.MSG_PUSH))
         self.assertEqual(self.received, [BLOB])
-        self.assertIsNotNone(self.monitor.last_push)
 
     def test_reply_to_our_request_is_not_handed_on(self):
         self.monitor._frame(_status(ws_monitor.MSG_REPLY))
