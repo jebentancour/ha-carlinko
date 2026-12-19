@@ -29,8 +29,8 @@ alongside the rest of your home.
     tyre status (normal / insufficient / incompatible / under-inflated) and a tyre warning
   - Online / offline status of the car's connectivity module, and its firmware version
   - Vehicle photos (front, side, top) from your CarLinko account
-  - Data source (Cloud / WebSocket / Bluetooth) and an "at home" presence sensor
-    when Bluetooth is enabled
+  - Data source (Cloud / WebSocket / Bluetooth) when Bluetooth or the WebSocket is enabled,
+    and an "at home" presence sensor when Bluetooth is enabled
   - Time of the last reading, to tell fresh values from ones held while the car is unreachable
 - **Remote controls**
   - Lock / unlock
@@ -182,9 +182,9 @@ unlocking the car for a minute, are no longer missed.
   is dropped.
 - **Polling continues:** the car pushes nothing while it sleeps, so polls keep the parked state
   fresh. Each accepted push restarts the poll timer, so there are few polls while driving.
-- **Entities:** *Data Source* shows *WebSocket* when the state came from the WebSocket, and
-  diagnostic sensors show the WebSocket status and the cellular signal of the car's connectivity
-  module. Turning the option off removes them.
+- **Entities:** *Data Source* shows *WebSocket* when the state came from the WebSocket. The
+  *WebSocket* diagnostic sensor shows the connection status, and *Cellular Signal* the signal of
+  the car's connectivity module. Turning the option off removes them.
 
 ## Using the controls
 
