@@ -1,6 +1,7 @@
 """DataUpdateCoordinator: polls CarLinko telemetry (BLE first, then cloud) and takes WebSocket pushes, with an odometer freshness gate."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import timedelta
@@ -17,12 +18,18 @@ from .ble import async_in_range
 from .blob import decode_control_config, odometer_gate
 from .cloud import CarLinkoAuthError, CarLinkoConnectionError
 from .const import (
+    CONF_ADAPTIVE_POLLING,
     CONF_BLE_ADDRESS,
+    CONF_MAX_POLL_INTERVAL,
+    CONF_MIN_POLL_INTERVAL,
     CONF_SCAN_INTERVAL,
     CONF_VEHICLE_ID,
+    DEFAULT_MAX_POLL_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    MIN_SCAN_INTERVAL,
 )
+from .polling import AdaptivePolling
 from .ws_monitor import WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +52,15 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.platforms: list[str] = []
         self.telemetry_only = False
         interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        self._poll_lock = asyncio.Lock()
+        self.polling: AdaptivePolling | None = None
+        if entry.options.get(CONF_ADAPTIVE_POLLING, False):
+            self.polling = AdaptivePolling(
+                entry.options.get(CONF_MIN_POLL_INTERVAL, MIN_SCAN_INTERVAL),
+                entry.options.get(CONF_MAX_POLL_INTERVAL, DEFAULT_MAX_POLL_INTERVAL),
+            )
+            interval = self.polling.interval
+        _LOGGER.debug("Adaptive polling %s", "enabled" if self.polling else "disabled")
         super().__init__(
             hass,
             _LOGGER,
@@ -59,16 +75,27 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return async_in_range(self.hass, self._ble_address)
 
     async def _async_update_data(self) -> dict[str, Any]:
+        if not self.polling:
+            return await self._async_poll()
+        # A push can reschedule HA while a slow BLE read is still in progress.
+        async with self._poll_lock:
+            return await self._async_poll()
+
+    async def _async_poll(self) -> dict[str, Any]:
         try:
             state = await self.client.poll_telemetry(self.vehicle_id)
         except CarLinkoAuthError as err:
             raise ConfigEntryAuthFailed(f"CarLinko login rejected: {err}") from err
         except CarLinkoConnectionError as err:
+            if self.polling:
+                self.update_interval = timedelta(seconds=self.polling.failed())
             raise UpdateFailed(f"Could not reach CarLinko: {err}") from err
 
         ble_present = self._ble_present()
 
-        if state is None:
+        if not isinstance(state, dict):
+            if self.polling and state is None:
+                self.update_interval = timedelta(seconds=self.polling.failed())
             # No source responded: keep last-known values, just flag the car offline.
             previous = dict(self.data) if self.data else {}
             # Capability flags come from /user/vehicle, which answers even while the car is offline;
@@ -123,4 +150,6 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state["data_source"] = state.get("source")
         state["ble_present"] = ble_present
         state["last_reading"] = dt_util.utcnow()
+        if self.polling:
+            self.update_interval = timedelta(seconds=self.polling.accepted(state, now))
         return state

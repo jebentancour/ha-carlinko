@@ -124,6 +124,17 @@ photos aren't available.
 
 - **Poll interval** — how often the car's status is refreshed. Default 120 s, minimum 30 s.
   CarLinko doesn't publish a rate limit, so keep it reasonable.
+- **Adaptive polling** — off by default. When enabled, set a minimum (default 30 s)
+  and maximum (default 300 s). The minimum must be at least 30 s, and the maximum
+  must be at least the minimum. Equal values keep the scheduled interval constant.
+  Turning adaptive polling off restores the saved **Poll interval**.
+  Ignition or movement selects the minimum, and active charging selects twice the
+  minimum up to the maximum. After activity ends, the minimum continues for five
+  minutes, then the interval doubles every two minutes up to the maximum as telemetry
+  arrives. An already parked car starts at the maximum. Longer parked intervals
+  reduce T-box wake-ups and may delay detection of new activity until the next poll.
+  Adaptive polling works with all transports, including account-free Bluetooth, and
+  can be used alongside the independently enabled WebSocket option.
 - **Transport** — how commands and telemetry travel:
   - **Cloud only** (default) — always use the CarLinko cloud.
   - **Bluetooth and cloud** — use Bluetooth when the car is in range of a Home Assistant

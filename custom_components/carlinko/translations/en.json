@@ -98,6 +98,9 @@
     "step": {
       "offline": {
         "data": {
+          "adaptive_polling": "Adaptive polling",
+          "min_poll_interval": "Minimum poll interval (seconds)",
+          "max_poll_interval": "Maximum poll interval (seconds)",
           "scan_interval": "Poll interval (seconds)",
           "combine_windows": "Combine windows into one entity"
         },
@@ -107,6 +110,9 @@
       },
       "init": {
         "data": {
+          "adaptive_polling": "Adaptive polling",
+          "min_poll_interval": "Minimum poll interval (seconds)",
+          "max_poll_interval": "Maximum poll interval (seconds)",
           "scan_interval": "Poll interval (seconds)",
           "transport_mode": "Transport",
           "combine_windows": "Combine windows into one entity",
@@ -122,6 +128,8 @@
       }
     },
     "error": {
+      "invalid_min_poll_interval": "The minimum interval must be an integer of at least 30 seconds.",
+      "invalid_max_poll_interval": "The maximum interval must be an integer at least as large as the minimum.",
       "websocket_needs_cloud": "The WebSocket needs the Cloud only or Bluetooth and cloud transport."
     }
   },

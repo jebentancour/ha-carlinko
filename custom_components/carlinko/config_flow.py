@@ -28,10 +28,13 @@ from .cloud import (
     CarLinkoConnectionError,
 )
 from .const import (
+    CONF_ADAPTIVE_POLLING,
     CONF_BLE_ADDRESS,
     CONF_BLE_NAME,
     CONF_COMBINE_WINDOWS,
     CONF_DEVICE_SN,
+    CONF_MAX_POLL_INTERVAL,
+    CONF_MIN_POLL_INTERVAL,
     CONF_MODEL,
     CONF_REGION,
     CONF_SCAN_INTERVAL,
@@ -49,6 +52,7 @@ from .const import (
     CONF_VIN,
     CONF_WEBSOCKET,
     DEFAULT_COMBINE_WINDOWS,
+    DEFAULT_MAX_POLL_INTERVAL,
     DEFAULT_REGION,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_TELEMETRY_ONLY,
@@ -316,14 +320,37 @@ class CarLinkoOptionsFlow(OptionsFlow):
     def __init__(self, config_entry: ConfigEntry) -> None:
         self._entry = config_entry
 
+    @staticmethod
+    def _adaptive_fields(values: dict[str, Any]) -> dict:
+        return {
+            vol.Required(CONF_ADAPTIVE_POLLING, default=values.get(CONF_ADAPTIVE_POLLING, False)): bool,
+            vol.Required(
+                CONF_MIN_POLL_INTERVAL, default=values.get(CONF_MIN_POLL_INTERVAL, MIN_SCAN_INTERVAL)
+            ): int,
+            vol.Required(
+                CONF_MAX_POLL_INTERVAL, default=values.get(CONF_MAX_POLL_INTERVAL, DEFAULT_MAX_POLL_INTERVAL)
+            ): int,
+        }
+
+    @staticmethod
+    def _adaptive_errors(values: dict[str, Any]) -> dict[str, str]:
+        minimum = values.get(CONF_MIN_POLL_INTERVAL, MIN_SCAN_INTERVAL)
+        maximum = values.get(CONF_MAX_POLL_INTERVAL, DEFAULT_MAX_POLL_INTERVAL)
+        if type(minimum) is not int or minimum < MIN_SCAN_INTERVAL:
+            return {CONF_MIN_POLL_INTERVAL: "invalid_min_poll_interval"}
+        if type(maximum) is not int or maximum < minimum:
+            return {CONF_MAX_POLL_INTERVAL: "invalid_max_poll_interval"}
+        return {}
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> Any:
         if self._entry.data.get(CONF_SETUP_MODE) == SETUP_OFFLINE:
             return await self.async_step_offline(user_input)
         errors: dict[str, str] = {}
         if user_input is not None:
+            errors.update(self._adaptive_errors(user_input))
             if user_input.get(CONF_WEBSOCKET) and user_input.get(CONF_TRANSPORT_MODE) == TRANSPORT_BLE:
                 errors[CONF_WEBSOCKET] = "websocket_needs_cloud"
-            else:
+            if not errors:
                 return self.async_create_entry(data=user_input)
 
         values = {**self._entry.options, **(user_input or {})}
@@ -334,6 +361,7 @@ class CarLinkoOptionsFlow(OptionsFlow):
         current_websocket = values.get(CONF_WEBSOCKET, DEFAULT_WEBSOCKET)
         schema = vol.Schema(
             {
+                **self._adaptive_fields(values),
                 vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
                     vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
                 ),
@@ -353,19 +381,22 @@ class CarLinkoOptionsFlow(OptionsFlow):
 
     async def async_step_offline(self, user_input: dict[str, Any] | None = None) -> Any:
         """No account: Bluetooth only and telemetry only are fixed, so only the rest is offered."""
-        if user_input is not None:
+        errors = self._adaptive_errors(user_input) if user_input is not None else {}
+        if user_input is not None and not errors:
             return self.async_create_entry(
                 data={**user_input, CONF_TRANSPORT_MODE: TRANSPORT_BLE, CONF_TELEMETRY_ONLY: True}
             )
 
-        current_scan = self._entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        current_combine = self._entry.options.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
+        values = {**self._entry.options, **(user_input or {})}
+        current_scan = values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        current_combine = values.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
         schema = vol.Schema(
             {
+                **self._adaptive_fields(values),
                 vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
                     vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
                 ),
                 vol.Required(CONF_COMBINE_WINDOWS, default=current_combine): bool,
             }
         )
-        return self.async_show_form(step_id="offline", data_schema=schema)
+        return self.async_show_form(step_id="offline", data_schema=schema, errors=errors)

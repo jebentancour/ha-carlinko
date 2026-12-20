@@ -98,6 +98,9 @@
     "step": {
       "offline": {
         "data": {
+          "adaptive_polling": "Sondeo adaptativo",
+          "min_poll_interval": "Intervalo mínimo (segundos)",
+          "max_poll_interval": "Intervalo máximo (segundos)",
           "scan_interval": "Intervalo de consulta (segundos)",
           "combine_windows": "Combinar ventanas en una sola entidad"
         },
@@ -107,6 +110,9 @@
       },
       "init": {
         "data": {
+          "adaptive_polling": "Sondeo adaptativo",
+          "min_poll_interval": "Intervalo mínimo (segundos)",
+          "max_poll_interval": "Intervalo máximo (segundos)",
           "scan_interval": "Intervalo de consulta (segundos)",
           "transport_mode": "Transporte",
           "combine_windows": "Combinar ventanas en una sola entidad",
@@ -122,6 +128,8 @@
       }
     },
     "error": {
+      "invalid_min_poll_interval": "El intervalo mínimo debe ser un entero de al menos 30 segundos.",
+      "invalid_max_poll_interval": "El intervalo máximo debe ser un entero igual o superior al mínimo.",
       "websocket_needs_cloud": "El WebSocket requiere el transporte Solo nube o Bluetooth y nube."
     }
   },
