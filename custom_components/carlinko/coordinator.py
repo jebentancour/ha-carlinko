@@ -13,16 +13,15 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import CarLinkoClient
-from .ble import async_in_range
 from .blob import decode_control_config, odometer_gate
 from .cloud import CarLinkoAuthError, CarLinkoConnectionError
 from .const import (
-    CONF_BLE_ADDRESS,
     CONF_SCAN_INTERVAL,
     CONF_VEHICLE_ID,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
+from .presence import VehiclePresence
 from .ws_monitor import WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,7 +33,8 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: CarLinkoClient) -> None:
         self.client = client
         self.vehicle_id = entry.data[CONF_VEHICLE_ID]
-        self._ble_address: str | None = entry.data.get(CONF_BLE_ADDRESS)
+        self.presence: VehiclePresence | None = None
+        self._polls_in_progress = 0
         # Highest odometer accepted so far: our rudimentary freshness clock (it only ever grows).
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
@@ -52,21 +52,25 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=interval),
         )
 
-    def _ble_present(self) -> bool:
-        """Whether the car is currently in BLE range (i.e. 'home'). False if no BLE address known."""
-        if not self._ble_address:
-            return False
-        return async_in_range(self.hass, self._ble_address)
+    async def async_request_presence_refresh(self) -> None:
+        """Reuse an in-flight read or request a refresh through HA's debouncer."""
+        if not self._polls_in_progress:
+            await self.async_request_refresh()
 
     async def _async_update_data(self) -> dict[str, Any]:
+        self._polls_in_progress += 1
+        try:
+            return await self._async_poll()
+        finally:
+            self._polls_in_progress -= 1
+
+    async def _async_poll(self) -> dict[str, Any]:
         try:
             state = await self.client.poll_telemetry(self.vehicle_id)
         except CarLinkoAuthError as err:
             raise ConfigEntryAuthFailed(f"CarLinko login rejected: {err}") from err
         except CarLinkoConnectionError as err:
             raise UpdateFailed(f"Could not reach CarLinko: {err}") from err
-
-        ble_present = self._ble_present()
 
         if state is None:
             # No source responded: keep last-known values, just flag the car offline.
@@ -79,10 +83,9 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(f"Could not reach CarLinko: {err}") from err
             previous.update(decode_control_config(control_config))
             previous["online"] = False
-            previous["ble_present"] = ble_present
             return previous
 
-        return self._accept(state, ble_present)
+        return self._accept(state)
 
     @callback
     def async_handle_push(self, blob: str) -> None:
@@ -90,11 +93,11 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state = self.client.decode_push(blob)
         if state is None or self.data is None:
             return
-        accepted = self._accept(state, self._ble_present())
+        accepted = self._accept(state)
         if accepted is state:
             self.async_set_updated_data(accepted)
 
-    def _accept(self, state: dict[str, Any], ble_present: bool) -> dict[str, Any]:
+    def _accept(self, state: dict[str, Any]) -> dict[str, Any]:
         """The new state if its odometer passes the freshness gate, otherwise the last values held."""
         odometer = state.get("odometer_km")
         now = time.monotonic()
@@ -113,7 +116,6 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             held = dict(self.data) if self.data else {}
             held["online"] = True
-            held["ble_present"] = ble_present
             return held
 
         if last_odometer:
@@ -121,6 +123,5 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_odometer = last_odometer
         state["online"] = True
         state["data_source"] = state.get("source")
-        state["ble_present"] = ble_present
         state["last_reading"] = dt_util.utcnow()
         return state

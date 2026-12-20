@@ -38,6 +38,7 @@ from .const import (
 )
 from .coordinator import CarLinkoCoordinator
 from .models import get_model
+from .presence import VehiclePresence
 from .ws_monitor import WEBSOCKET_SENSOR_KEYS, WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
@@ -128,6 +129,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    if transport_mode != TRANSPORT_CLOUD and (address := entry.data.get(CONF_BLE_ADDRESS)):
+        def request_presence_refresh() -> None:
+            entry.async_create_background_task(
+                hass, coordinator.async_request_presence_refresh(), f"{DOMAIN} presence refresh"
+            )
+
+        coordinator.presence = VehiclePresence(hass, address, request_presence_refresh)
+        coordinator.presence.async_start()
+        entry.async_on_unload(coordinator.presence.async_stop)
+
     # Kept so unload matches what was set up, even after the telemetry-only option changes.
     coordinator.platforms = _platforms(entry)
     await hass.config_entries.async_forward_entry_setups(entry, coordinator.platforms)

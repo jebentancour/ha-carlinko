@@ -335,12 +335,6 @@ def _in_range(hass: HomeAssistant, address: str, age: float) -> bool:
     return age <= advertisement_max_age(bluetooth.async_get_learned_advertising_interval(hass, address))
 
 
-def async_in_range(hass: HomeAssistant, address: str) -> bool:
-    """Whether the car advertised recently enough to be in BLE range."""
-    _info, age = _last_advertisement(hass, address)
-    return age is not None and _in_range(hass, address, age)
-
-
 @asynccontextmanager
 async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIterator[_Session]:
     """Open a short-lived connection, yield a ready session, and always disconnect afterwards.

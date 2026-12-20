@@ -158,10 +158,15 @@ absent.
   is accepted only if its odometer is at least the last one seen. So a stale cloud reply (for
   example after you drive out of Bluetooth range) is ignored instead of snapping the battery
   and other sensors back to an old value.
-- **Entities:** a *Data Source* diagnostic sensor shows where the current state came from
-  (*Cloud*, *WebSocket* or *Bluetooth*), and an *At Home* presence sensor is on while
-  the car is in BLE range. The car counts as out of range once it hasn't advertised for a
-  minute, so after you drive off the next poll goes straight to the cloud.
+- **Entities:** *Data Source* shows where telemetry came from (*Cloud*, *WebSocket* or
+  *Bluetooth*). *At Home* follows connectable Bluetooth advertisements independently of
+  telemetry polling. It turns off after the longer of 60 seconds or three learned
+  advertisement intervals. A fresh advertisement after confirmed absence requests one
+  telemetry refresh, with a 60-second cooldown. Departure does not trigger a read.
+- **Presence limitations:** *At Home* means Bluetooth proximity. A sleeping car that
+  stops advertising can appear Away, and a car can advertise while the official app
+  occupies its connection. The sensor is unavailable when Home Assistant reports no
+  usable Bluetooth scanners.
 - **Requirements:** a working Bluetooth adapter or ESPHome Bluetooth proxy within range of
   where the car is parked, and the Home Assistant **Bluetooth** integration set up.
 

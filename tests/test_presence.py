@@ -1,0 +1,198 @@
+"""Bluetooth presence tests using Home Assistant's public API boundary."""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+if importlib.util.find_spec("homeassistant"):
+    from custom_components.carlinko import presence
+    from custom_components.carlinko.binary_sensor import CarLinkoPresenceSensor
+    from custom_components.carlinko.coordinator import CarLinkoCoordinator
+
+
+@unittest.skipUnless(importlib.util.find_spec("homeassistant"), "Home Assistant required")
+class TestPresence(unittest.TestCase):
+    def setUp(self):
+        self.address = "AA:BB:CC:DD:EE:FF"
+        self.now = 100.0
+        self.cached = None
+        self.scanners = 2
+        self.learned = None
+        self.hass = Mock()
+        self.refresh = Mock()
+        self.cancel_advertisements = Mock()
+        self.cancel_availability = Mock()
+        self.advertisement = None
+        self.unavailable = None
+        patches = patch.multiple(
+            presence.bluetooth,
+            MONOTONIC_TIME=lambda: self.now,
+            async_last_service_info=lambda *args, **kwargs: self.cached,
+            async_get_learned_advertising_interval=lambda *args: self.learned,
+            async_scanner_count=lambda *args, **kwargs: self.scanners,
+            async_register_callback=self.register,
+            async_track_unavailable=self.track,
+        )
+        patches.start()
+        self.addCleanup(patches.stop)
+        scanner_health = patch.object(
+            presence.bluetooth, "async_current_scanners", None, create=True
+        )
+        scanner_health.start()
+        self.addCleanup(scanner_health.stop)
+        self.monitor = presence.VehiclePresence(self.hass, self.address, self.refresh)
+        self.addCleanup(self.monitor.async_stop)
+
+    def register(self, _hass, callback, matcher, mode):
+        self.assertEqual(matcher, {"address": self.address, "connectable": True})
+        self.assertIs(mode, presence.bluetooth.BluetoothScanningMode.PASSIVE)
+        self.advertisement = callback
+        if self.cached:
+            callback(self.cached, None)
+        return self.cancel_advertisements
+
+    def track(self, _hass, callback, address, connectable):
+        self.assertEqual(address, self.address)
+        self.assertTrue(connectable)
+        self.unavailable = callback
+        return self.cancel_availability
+
+    def receive(self, timestamp=None, **fields):
+        info = SimpleNamespace(
+            time=self.now if timestamp is None else timestamp,
+            **{"connectable": True, **fields},
+        )
+        self.advertisement(info, None)
+
+    def tick(self, now):
+        self.now = now
+        self.hass.loop.call_later.call_args.args[1]()
+
+    def test_arrival_duplicates_and_departure(self):
+        listener = Mock()
+        remove_listener = self.monitor.async_add_listener(listener)
+        self.monitor.async_start()
+        self.assertIs(self.monitor.is_home, False)
+        self.now = 120
+        self.receive(source="proxy-a", rssi=-65)
+        self.refresh.assert_called_once_with()
+        self.now = 122
+        self.receive(source="proxy-b", rssi=-40)
+        self.receive(timestamp=121, source="proxy-a", rssi=-80)
+        self.refresh.assert_called_once_with()
+        self.tick(181)
+        self.assertIs(self.monitor.is_home, True)
+        self.tick(182)
+        self.assertIs(self.monitor.is_home, False)
+        self.refresh.assert_called_once_with()
+        self.assertEqual(listener.call_count, 3)
+        remove_listener()
+        self.now = 183
+        self.receive(source="proxy-b")
+        self.assertEqual(self.refresh.call_count, 2)
+        self.assertEqual(listener.call_count, 3)
+
+    def test_availability_and_learned_timeout(self):
+        self.learned = 30
+        self.cached = SimpleNamespace(time=99, connectable=True)
+        self.monitor.async_start()
+        self.assertIs(self.monitor.is_home, True)
+        self.now = 165
+        self.unavailable(self.cached)
+        self.assertIs(self.monitor.is_home, True)
+        self.tick(189)
+        self.assertIs(self.monitor.is_home, False)
+        self.refresh.assert_not_called()
+
+    def test_proxy_outage_and_recovery(self):
+        self.cached = SimpleNamespace(time=99, connectable=True)
+        with patch.object(
+            presence.bluetooth, "async_current_scanners", create=True,
+            return_value=[SimpleNamespace(connectable=True, scanning=False)],
+        ) as current_scanners:
+            self.monitor.async_start()
+            self.assertIsNone(self.monitor.is_home)
+            current_scanners.return_value[0].scanning = True
+            self.tick(160)
+            self.assertIs(self.monitor.is_home, False)
+            self.now = 161
+            self.receive()
+            self.assertIs(self.monitor.is_home, True)
+            self.refresh.assert_called_once_with()
+
+    def test_stale_replay_and_cooldown(self):
+        self.cached = SimpleNamespace(time=30, connectable=True)
+        self.monitor.async_start()
+        self.assertIs(self.monitor.is_home, False)
+        self.refresh.assert_not_called()
+
+        self.now = 160
+        self.receive(timestamp=105)
+        self.refresh.assert_called_once_with()
+        self.tick(165)
+        self.assertIs(self.monitor.is_home, False)
+        self.now = 166
+        self.receive()
+        self.assertIs(self.monitor.is_home, True)
+        self.refresh.assert_called_once_with()
+
+    def test_stop_and_reload(self):
+        self.cached = SimpleNamespace(time=99, connectable=True)
+        self.monitor.async_start()
+        expiry = self.monitor._expiry
+        self.monitor.async_stop()
+        self.cancel_advertisements.assert_called_once()
+        self.cancel_availability.assert_called_once()
+        expiry.cancel.assert_called_once()
+        self.monitor.async_start()
+        self.assertIs(self.monitor.is_home, True)
+        self.refresh.assert_not_called()
+
+    def test_advertising_does_not_require_a_free_connection(self):
+        self.monitor.async_start()
+        self.now = 120
+        self.receive(connectable=False)
+        self.assertIs(self.monitor.is_home, False)
+        self.receive()
+        self.assertIs(self.monitor.is_home, True)
+        self.refresh.assert_called_once_with()
+
+
+@unittest.skipUnless(importlib.util.find_spec("homeassistant"), "Home Assistant required")
+class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
+    async def test_presence_only_writes_entity_state(self):
+        hass = Mock(loop=asyncio.get_running_loop())
+        refresh = Mock()
+        monitor = presence.VehiclePresence(hass, "AA:BB:CC:DD:EE:FF", refresh)
+        coordinator = Mock(presence=monitor)
+        entry = SimpleNamespace(data={
+            "vehicle_id": "car", "vehicle_plate": "Car", "vehicle_brand": "Brand",
+            "vehicle_model": "Model", "device_sn": "123",
+        })
+        sensor = CarLinkoPresenceSensor(coordinator, entry)
+        sensor.hass = hass
+        sensor.entity_id = "binary_sensor.car_at_home"
+        sensor.async_write_ha_state = Mock()
+        await sensor.async_added_to_hass()
+        monitor._async_set_home(True)
+        sensor.async_write_ha_state.assert_called_once()
+        self.assertTrue(sensor.is_on)
+        self.assertTrue(sensor.available)
+        self.assertFalse(sensor.should_poll)
+        self.assertEqual(coordinator.mock_calls, [])
+        refresh.assert_not_called()
+
+        await sensor.async_remove()
+        monitor._async_set_home(False)
+        sensor.async_write_ha_state.assert_called_once()
+
+    async def test_refresh_uses_debouncer_and_coalesces_with_active_poll(self):
+        coordinator = Mock(_polls_in_progress=1, async_request_refresh=AsyncMock())
+        await CarLinkoCoordinator.async_request_presence_refresh(coordinator)
+        coordinator.async_request_refresh.assert_not_awaited()
+        coordinator._polls_in_progress = 0
+        await CarLinkoCoordinator.async_request_presence_refresh(coordinator)
+        coordinator.async_request_refresh.assert_awaited_once()
