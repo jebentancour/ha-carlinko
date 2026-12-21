@@ -6,10 +6,12 @@ import importlib.util
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 if importlib.util.find_spec("homeassistant"):
+    from homeassistant import data_entry_flow
     from homeassistant.exceptions import ConfigEntryAuthFailed
+    from homeassistant.helpers import frame
     from homeassistant.helpers.update_coordinator import UpdateFailed
 
     from custom_components.carlinko.api import CarLinkoClient, PollResult
@@ -42,7 +44,9 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         client = Mock()
         client.poll_telemetry = AsyncMock()
         client.get_vehicle_control_config = AsyncMock(return_value=None)
-        return CarLinkoCoordinator(hass, entry, client)
+        # The lightweight hass mock has no frame helper initialized.
+        with patch.object(frame, "report_usage"):
+            return CarLinkoCoordinator(hass, entry, client)
 
     async def test_fixed_and_reload(self):
         for options in ({}, {"adaptive_polling": False, "scan_interval": 210}):
@@ -129,27 +133,80 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         client._cloud_state_candidate.return_value = None
         self.assertIs(await client.poll_telemetry("car"), PollResult.REJECTED)
 
-    async def test_offline_options(self):
-        entry = SimpleNamespace(data={"setup_mode": "offline"}, options={"scan_interval": 210})
-        flow = CarLinkoOptionsFlow(entry)
+    def options_flow(self, setup_mode, options):
+        entry = SimpleNamespace(data={"setup_mode": setup_mode}, options=options)
+        return CarLinkoOptionsFlow(entry)
+
+    async def submit_options(self, flow, mode, intervals):
         form = await flow.async_step_init()
-        values = form["data_schema"]({})
-        self.assertFalse(values["adaptive_polling"])
-        self.assertEqual(values["scan_interval"], 210)
-        for minimum, maximum, error in (
-            (29, 300, "min_poll_interval"),
-            (30.5, 300, "min_poll_interval"),
-            (60, 30, "max_poll_interval"),
-        ):
-            result = await flow.async_step_init({
-                **values, "min_poll_interval": minimum, "max_poll_interval": maximum,
-            })
-            self.assertIn(error, result["errors"])
-        flow.async_create_entry = Mock()
-        await flow.async_step_init({
-            **values, "adaptive_polling": True, "min_poll_interval": 60, "max_poll_interval": 60,
-        })
-        saved = flow.async_create_entry.call_args.kwargs["data"]
-        self.assertEqual(saved["transport_mode"], "ble")
-        self.assertTrue(saved["telemetry_only"])
-        self.assertEqual(saved["scan_interval"], 210)
+        schema = form["data_schema"]
+        fields = list(schema.schema)
+        adaptive = "adaptive_polling"
+        self.assertEqual(fields[0], "combine_windows" if form["step_id"] == "offline" else "transport_mode")
+        supplied = {adaptive: mode}
+        if form["last_step"]:
+            conditions = {str(field.schema): field.visible for field in fields if field.visible is not None}
+            self.assertEqual(list(conditions), ["scan_interval", "min_poll_interval", "max_poll_interval"])
+            self.assertEqual(conditions["scan_interval"], {"field": adaptive, "value": False})
+            for key in ("min_poll_interval", "max_poll_interval"):
+                self.assertEqual(conditions[key], {"field": adaptive, "value": True})
+            schema, supplied = data_entry_flow._strip_hidden_fields(schema, {**supplied, **intervals})
+            return await flow.async_step_init(schema(supplied))
+
+        self.assertEqual(fields[-1], adaptive)
+        interval_form = await flow.async_step_init(schema(supplied))
+        interval_schema = interval_form["data_schema"]
+        self.assertEqual(
+            list(interval_schema.schema),
+            ["min_poll_interval", "max_poll_interval"] if mode else ["scan_interval"],
+        )
+        # Valid forms use schema defaults. Submit inactive fields directly to exercise
+        # the defensive filtering when an old client includes values from another mode.
+        return await flow.async_step_polling({**interval_schema({}), **intervals})
+
+    async def test_switching_polling_mode_preserves_hidden_values(self):
+        for setup_mode in ("account", "offline"):
+            with self.subTest(setup_mode=setup_mode):
+                flow = self.options_flow(setup_mode, {"scan_interval": 210})
+                form = await flow.async_step_init()
+                self.assertFalse(next(
+                    field.default() for field in form["data_schema"].schema
+                    if field == "adaptive_polling"
+                ))
+
+                enabled = await self.submit_options(flow, True, {
+                    "scan_interval": -1, "min_poll_interval": 60, "max_poll_interval": 60,
+                })
+                self.assertEqual(enabled["data"]["scan_interval"], 210)
+                self.assertEqual(enabled["data"]["min_poll_interval"], 60)
+                self.assertTrue(enabled["data"]["adaptive_polling"])
+
+                flow = self.options_flow(setup_mode, enabled["data"])
+                disabled = await self.submit_options(
+                    flow, False, {"min_poll_interval": -1, "max_poll_interval": -1},
+                )
+                self.assertFalse(disabled["data"]["adaptive_polling"])
+                self.assertEqual(disabled["data"]["scan_interval"], 210)
+                self.assertEqual(disabled["data"]["min_poll_interval"], 60)
+                self.assertEqual(disabled["data"]["max_poll_interval"], 60)
+
+                flow = self.options_flow(setup_mode, disabled["data"])
+                restored = await self.submit_options(flow, True, {})
+                self.assertEqual(restored["data"]["min_poll_interval"], 60)
+                self.assertEqual(restored["data"]["max_poll_interval"], 60)
+                if setup_mode == "offline":
+                    self.assertEqual(restored["data"]["transport_mode"], "ble")
+                    self.assertTrue(restored["data"]["telemetry_only"])
+
+    async def test_polling_validates_only_visible_intervals(self):
+        for setup_mode in ("account", "offline"):
+            for adaptive, intervals, error in (
+                (False, {"scan_interval": 29}, "scan_interval"),
+                (True, {"min_poll_interval": 29}, "min_poll_interval"),
+                (True, {"min_poll_interval": 60, "max_poll_interval": 30}, "max_poll_interval"),
+            ):
+                with self.subTest(setup_mode=setup_mode, error=error):
+                    flow = self.options_flow(setup_mode, {})
+                    form = await self.submit_options(flow, adaptive, intervals)
+                    self.assertEqual(form["type"], "form")
+                    self.assertIn(error, form["errors"])

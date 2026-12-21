@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
+from homeassistant import data_entry_flow
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
@@ -316,24 +317,44 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
         return CarLinkoOptionsFlow(config_entry)
 
 
+# The visibility markers and their schema backend were introduced in HA 2026.11.
+_CONDITIONAL_FIELDS = hasattr(data_entry_flow, "add_visible_conditions_to_serialized_schema")
+
+
 class CarLinkoOptionsFlow(OptionsFlow):
     def __init__(self, config_entry: ConfigEntry) -> None:
         self._entry = config_entry
+        self._pending_options: dict[str, Any] = {}
 
     @staticmethod
-    def _adaptive_fields(values: dict[str, Any]) -> dict:
-        return {
-            vol.Required(CONF_ADAPTIVE_POLLING, default=values.get(CONF_ADAPTIVE_POLLING, False)): bool,
-            vol.Required(
-                CONF_MIN_POLL_INTERVAL, default=values.get(CONF_MIN_POLL_INTERVAL, MIN_SCAN_INTERVAL)
-            ): int,
-            vol.Required(
-                CONF_MAX_POLL_INTERVAL, default=values.get(CONF_MAX_POLL_INTERVAL, DEFAULT_MAX_POLL_INTERVAL)
-            ): int,
-        }
+    def _interval_fields(values: dict[str, Any], adaptive: bool | None) -> dict:
+        fields = {}
+        for key, default, adaptive_field in (
+            (CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL, False),
+            (CONF_MIN_POLL_INTERVAL, MIN_SCAN_INTERVAL, True),
+            (CONF_MAX_POLL_INTERVAL, DEFAULT_MAX_POLL_INTERVAL, True),
+        ):
+            if adaptive is not None and adaptive != adaptive_field:
+                continue
+            value = values.get(key, default)
+            if adaptive is None:
+                marker = data_entry_flow.Required(
+                    key, default=value,
+                    visible={"field": CONF_ADAPTIVE_POLLING, "value": adaptive_field},
+                )
+            else:
+                marker = vol.Required(key, default=value)
+            fields[marker] = int
+        return fields
 
     @staticmethod
-    def _adaptive_errors(values: dict[str, Any]) -> dict[str, str]:
+    def _polling_errors(values: dict[str, Any]) -> dict[str, str]:
+        if not values.get(CONF_ADAPTIVE_POLLING, False):
+            interval = values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+            if type(interval) is not int or interval < MIN_SCAN_INTERVAL:
+                return {CONF_SCAN_INTERVAL: "invalid_scan_interval"}
+            return {}
+
         minimum = values.get(CONF_MIN_POLL_INTERVAL, MIN_SCAN_INTERVAL)
         maximum = values.get(CONF_MAX_POLL_INTERVAL, DEFAULT_MAX_POLL_INTERVAL)
         if type(minimum) is not int or minimum < MIN_SCAN_INTERVAL:
@@ -342,61 +363,89 @@ class CarLinkoOptionsFlow(OptionsFlow):
             return {CONF_MAX_POLL_INTERVAL: "invalid_max_poll_interval"}
         return {}
 
+    @staticmethod
+    def _selected_options(user_input: dict[str, Any]) -> dict[str, Any]:
+        """Keep only the submitted interval fields for the selected mode."""
+        inactive_fields = (
+            {CONF_SCAN_INTERVAL}
+            if user_input.get(CONF_ADAPTIVE_POLLING, False)
+            else {CONF_MIN_POLL_INTERVAL, CONF_MAX_POLL_INTERVAL}
+        )
+        return {key: value for key, value in user_input.items() if key not in inactive_fields}
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> Any:
         if self._entry.data.get(CONF_SETUP_MODE) == SETUP_OFFLINE:
             return await self.async_step_offline(user_input)
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            errors.update(self._adaptive_errors(user_input))
-            if user_input.get(CONF_WEBSOCKET) and user_input.get(CONF_TRANSPORT_MODE) == TRANSPORT_BLE:
-                errors[CONF_WEBSOCKET] = "websocket_needs_cloud"
-            if not errors:
-                return self.async_create_entry(data=user_input)
-
-        values = {**self._entry.options, **(user_input or {})}
-        current_scan = values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        current_transport = values.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
-        current_combine = values.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
-        current_telemetry_only = values.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
-        current_websocket = values.get(CONF_WEBSOCKET, DEFAULT_WEBSOCKET)
-        schema = vol.Schema(
-            {
-                **self._adaptive_fields(values),
-                vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
-                    vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
-                ),
-                vol.Required(CONF_TRANSPORT_MODE, default=current_transport): SelectSelector(
-                    SelectSelectorConfig(
-                        options=list(TRANSPORT_MODES),
-                        mode=SelectSelectorMode.DROPDOWN,
-                        translation_key="transport_mode",
-                    )
-                ),
-                vol.Required(CONF_COMBINE_WINDOWS, default=current_combine): bool,
-                vol.Required(CONF_TELEMETRY_ONLY, default=current_telemetry_only): bool,
-                vol.Required(CONF_WEBSOCKET, default=current_websocket): bool,
-            }
-        )
-        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+        return await self._async_options_form("init", user_input)
 
     async def async_step_offline(self, user_input: dict[str, Any] | None = None) -> Any:
-        """No account: Bluetooth only and telemetry only are fixed, so only the rest is offered."""
-        errors = self._adaptive_errors(user_input) if user_input is not None else {}
-        if user_input is not None and not errors:
-            return self.async_create_entry(
-                data={**user_input, CONF_TRANSPORT_MODE: TRANSPORT_BLE, CONF_TELEMETRY_ONLY: True}
-            )
+        return await self._async_options_form("offline", user_input)
 
-        values = {**self._entry.options, **(user_input or {})}
-        current_scan = values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        current_combine = values.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
-        schema = vol.Schema(
-            {
-                **self._adaptive_fields(values),
-                vol.Required(CONF_SCAN_INTERVAL, default=current_scan): vol.All(
-                    vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL)
-                ),
-                vol.Required(CONF_COMBINE_WINDOWS, default=current_combine): bool,
-            }
+    async def _async_options_form(
+        self, step: str, user_input: dict[str, Any] | None
+    ) -> Any:
+        offline = step == "offline"
+        values = dict(self._entry.options)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values.update(self._selected_options(user_input))
+            if offline:
+                values[CONF_TRANSPORT_MODE] = TRANSPORT_BLE
+                values[CONF_TELEMETRY_ONLY] = True
+            elif values.get(CONF_WEBSOCKET) and values.get(CONF_TRANSPORT_MODE) == TRANSPORT_BLE:
+                errors[CONF_WEBSOCKET] = "websocket_needs_cloud"
+
+            if _CONDITIONAL_FIELDS:
+                errors.update(self._polling_errors(values))
+                if not errors:
+                    return self.async_create_entry(data=values)
+            elif not errors:
+                self._pending_options = values
+                return await self.async_step_polling()
+
+        marker = data_entry_flow.Required if _CONDITIONAL_FIELDS else vol.Required
+        schema_type = data_entry_flow.probatio.Schema if _CONDITIONAL_FIELDS else vol.Schema
+        fields = {}
+        if not offline:
+            fields[marker(
+                CONF_TRANSPORT_MODE, default=values.get(CONF_TRANSPORT_MODE, DEFAULT_TRANSPORT_MODE)
+            )] = SelectSelector(
+                SelectSelectorConfig(
+                    options=list(TRANSPORT_MODES),
+                    mode=SelectSelectorMode.DROPDOWN,
+                    translation_key="transport_mode",
+                )
+            )
+        fields[marker(
+            CONF_COMBINE_WINDOWS, default=values.get(CONF_COMBINE_WINDOWS, DEFAULT_COMBINE_WINDOWS)
+        )] = bool
+        if not offline:
+            fields[marker(
+                CONF_TELEMETRY_ONLY, default=values.get(CONF_TELEMETRY_ONLY, DEFAULT_TELEMETRY_ONLY)
+            )] = bool
+            fields[marker(CONF_WEBSOCKET, default=values.get(CONF_WEBSOCKET, DEFAULT_WEBSOCKET))] = bool
+        fields[marker(CONF_ADAPTIVE_POLLING, default=values.get(CONF_ADAPTIVE_POLLING, False))] = bool
+        if _CONDITIONAL_FIELDS:
+            fields.update(self._interval_fields(values, adaptive=None))
+
+        return self.async_show_form(
+            step_id=step, data_schema=schema_type(fields), errors=errors, last_step=_CONDITIONAL_FIELDS
         )
-        return self.async_show_form(step_id="offline", data_schema=schema, errors=errors)
+
+    async def async_step_polling(self, user_input: dict[str, Any] | None = None) -> Any:
+        """Show the selected interval fields on HA versions without visibility rules."""
+        values = dict(self._pending_options)
+        adaptive = values.get(CONF_ADAPTIVE_POLLING, False)
+        errors = {}
+        if user_input is not None:
+            values.update(self._selected_options({**user_input, CONF_ADAPTIVE_POLLING: adaptive}))
+            errors = self._polling_errors(values)
+            if not errors:
+                return self.async_create_entry(data=values)
+
+        return self.async_show_form(
+            step_id="polling",
+            data_schema=vol.Schema(self._interval_fields(values, adaptive)),
+            errors=errors,
+            last_step=True,
+        )

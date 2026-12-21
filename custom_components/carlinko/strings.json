@@ -98,39 +98,61 @@
     "step": {
       "offline": {
         "data": {
+          "combine_windows": "Combine windows into one entity",
           "adaptive_polling": "Adaptive polling",
-          "min_poll_interval": "Minimum poll interval (seconds)",
-          "max_poll_interval": "Maximum poll interval (seconds)",
           "scan_interval": "Poll interval (seconds)",
-          "combine_windows": "Combine windows into one entity"
+          "min_poll_interval": "Minimum poll interval (seconds)",
+          "max_poll_interval": "Maximum poll interval (seconds)"
         },
         "data_description": {
-          "combine_windows": "Show a single read-only Windows sensor, open when any window is open, instead of one sensor per window."
+          "combine_windows": "Show a single read-only Windows sensor, open when any window is open, instead of one sensor per window.",
+          "adaptive_polling": "Get faster updates while the vehicle is active and poll less often while it is parked to reduce telematics unit wake-ups.",
+          "scan_interval": "Time between scheduled polls when adaptive polling is off. At least 30 seconds.",
+          "min_poll_interval": "Shortest interval, used while the vehicle is active. At least 30 seconds.",
+          "max_poll_interval": "Longest interval, used after prolonged inactivity. May be equal to the minimum."
         }
       },
       "init": {
         "data": {
-          "adaptive_polling": "Adaptive polling",
-          "min_poll_interval": "Minimum poll interval (seconds)",
-          "max_poll_interval": "Maximum poll interval (seconds)",
-          "scan_interval": "Poll interval (seconds)",
           "transport_mode": "Transport",
           "combine_windows": "Combine windows into one entity",
           "telemetry_only": "Telemetry only",
-          "websocket": "WebSocket"
+          "websocket": "WebSocket",
+          "adaptive_polling": "Adaptive polling",
+          "scan_interval": "Poll interval (seconds)",
+          "min_poll_interval": "Minimum poll interval (seconds)",
+          "max_poll_interval": "Maximum poll interval (seconds)"
         },
         "data_description": {
           "transport_mode": "Cloud only uses the CarLinko cloud. Bluetooth and cloud uses Bluetooth when the vehicle is in range of a Home Assistant Bluetooth adapter and falls back to the cloud when it is out of range. Bluetooth only never uses the cloud — for when the cloud account is not enabled. Sensors never go backwards: a reading is only accepted if its odometer is at least the last one seen.",
           "combine_windows": "Show the four windows as a single Windows entity: closed only when all four are closed, open when any is open, and vented otherwise. Each window then gets its own read-only sensor. The commands always move all four windows. In telemetry-only mode, a single read-only Windows sensor (open when any window is open) replaces the four per-window sensors.",
           "telemetry_only": "Only read the vehicle's data. No control entities are created and every control command is refused.",
-          "websocket": "Receives the car's changes as soon as they happen, which makes telemetry respond faster: a connection to the CarLinko cloud WebSocket stays open, with its status and cellular signal shown as diagnostic sensors. Needs the Cloud only or Bluetooth and cloud transport. Warning: in testing, the WebSocket CarLinko exposes is plain text, without encryption, and can expose your account credentials (the session token is sent over it). Turn it on at your own risk."
+          "websocket": "Receives the car's changes as soon as they happen, which makes telemetry respond faster: a connection to the CarLinko cloud WebSocket stays open, with its status and cellular signal shown as diagnostic sensors. Needs the Cloud only or Bluetooth and cloud transport. Warning: in testing, the WebSocket CarLinko exposes is plain text, without encryption, and can expose your account credentials (the session token is sent over it). Turn it on at your own risk.",
+          "adaptive_polling": "Get faster updates while the vehicle is active and poll less often while it is parked to reduce telematics unit wake-ups.",
+          "scan_interval": "Time between scheduled polls when adaptive polling is off. At least 30 seconds.",
+          "min_poll_interval": "Shortest interval, used while the vehicle is active. At least 30 seconds.",
+          "max_poll_interval": "Longest interval, used after prolonged inactivity. May be equal to the minimum."
+        }
+      },
+      "polling": {
+        "title": "Polling intervals",
+        "data": {
+          "scan_interval": "Poll interval (seconds)",
+          "min_poll_interval": "Minimum poll interval (seconds)",
+          "max_poll_interval": "Maximum poll interval (seconds)"
+        },
+        "data_description": {
+          "scan_interval": "Time between scheduled polls when adaptive polling is off. At least 30 seconds.",
+          "min_poll_interval": "Shortest interval, used while the vehicle is active. At least 30 seconds.",
+          "max_poll_interval": "Longest interval, used after prolonged inactivity. May be equal to the minimum."
         }
       }
     },
     "error": {
       "invalid_min_poll_interval": "The minimum interval must be an integer of at least 30 seconds.",
       "invalid_max_poll_interval": "The maximum interval must be an integer at least as large as the minimum.",
-      "websocket_needs_cloud": "The WebSocket needs the Cloud only or Bluetooth and cloud transport."
+      "websocket_needs_cloud": "The WebSocket needs the Cloud only or Bluetooth and cloud transport.",
+      "invalid_scan_interval": "The poll interval must be an integer of at least 30 seconds."
     }
   },
   "entity": {
