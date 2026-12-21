@@ -69,9 +69,33 @@ class TestAdaptivePolling(unittest.TestCase):
         self.assertEqual(self.read(20, lock_unlocked=True), 30)
         self.assertEqual(self.read(320, lock_unlocked=True), 60)
         self.assertEqual(self.read(330, lock_unlocked=None), 60)
-        self.assertEqual(self.read(340, lock_unlocked=False), 60)
-        self.assertEqual(self.read(350, source="cloud", lock_unlocked=True), 60)
-        self.assertEqual(self.read(360, source="cloud", lock_unlocked=False), 30)
+        self.assertEqual(self.read(340, lock_unlocked=True), 60)
+        self.assertEqual(self.read(350, source="cloud", lock_unlocked=False), 60)
+        self.assertEqual(self.read(360, source="cloud", lock_unlocked=True), 30)
+
+    def test_push_activity_and_confirmation(self):
+        for key, before, after in (
+            ("lock_unlocked", False, True),
+            ("door_front_left", False, True),
+            ("window_rear_right", "closed", "open"),
+            ("charging_connector", "disconnected", "connected"),
+            ("ac_on", False, True),
+        ):
+            with self.subTest(key=key):
+                self.policy = AdaptivePolling(30, 300)
+                self.assertEqual(self.read(0, source="cloud", **{key: before}), 300)
+                self.policy.accepted({"source": "websocket", key: None}, 1)
+                push = {"source": "websocket", key: after}
+                self.assertEqual(self.policy.accepted(push, 10), 30)
+                self.assertEqual(self.read(60, source="cloud", **{key: after}), 30)
+                self.assertEqual(self.policy.accepted(push, 200), 30)
+                self.assertEqual(self.policy.accepted(push, 310), 60)
+
+    def test_partial_transport_switch_keeps_field_provenance(self):
+        self.assertEqual(self.read(0, source="ble", ac_on=True), 300)
+        self.assertEqual(self.read(1, source="cloud"), 300)
+        self.assertEqual(self.read(2, source="cloud", ac_on=False), 300)
+        self.assertEqual(self.read(3, source="ble", ac_on=True), 300)
 
     def test_failure_and_recovery(self):
         self.assertEqual(self.read(0, ignition_on=True), 30)

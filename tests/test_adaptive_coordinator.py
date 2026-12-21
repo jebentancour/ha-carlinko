@@ -59,6 +59,20 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         await adaptive._async_update_data()
         self.assertEqual(adaptive.update_interval, timedelta(seconds=300))
 
+    async def test_parked_unlock_push_updates_schedule_after_freshness_gate(self):
+        coordinator = self.coordinator({"adaptive_polling": True})
+        coordinator.client.poll_telemetry.return_value = reading(source="cloud", lock_unlocked=False)
+        coordinator.data = await coordinator._async_update_data()
+        coordinator.async_set_updated_data = Mock()
+        for odometer in (900, 1000):
+            coordinator.client.decode_push.return_value = reading(
+                source="websocket", lock_unlocked=True, odometer_km=odometer
+            )
+            coordinator.async_handle_push("unlock")
+            expected = 300 if odometer == 900 else 30
+            self.assertEqual(coordinator.update_interval, timedelta(seconds=expected))
+        coordinator.async_set_updated_data.assert_called_once()
+
     async def test_failures_rejected_telemetry_and_push(self):
         coordinator = self.coordinator({"adaptive_polling": True})
         poll = coordinator.client.poll_telemetry

@@ -31,8 +31,7 @@ class AdaptivePolling:
         self.failures = 0
         self._vehicle_mode: str | None = None
         self._inactive_since: float | None = None
-        self._activity: dict[str, Any] = {}
-        self._source: str | None = None
+        self._activity: dict[str, tuple[str | None, Any]] = {}
 
     def _select(self, mode: str, interval: int) -> int:
         if (mode, interval) != (self.mode, self.interval):
@@ -68,15 +67,19 @@ class AdaptivePolling:
                 return self.failed()
             vehicle_mode = self._vehicle_mode
 
-        activity = {key: state[key] for key in _ACTIVITY_FIELDS if state.get(key) is not None}
+        # Pushes compare against the latest known value. A poll from a different
+        # transport may carry a cached snapshot, so it only seeds a new baseline.
         source = state.get("source")
-        # A different transport may expose a cached snapshot with the same odometer.
-        # Use it as a new baseline for parked activity comparisons.
-        changed = source == self._source and any(
-            key in self._activity and self._activity[key] != value
-            for key, value in activity.items()
-        )
-        self._activity, self._source = activity, source
+        changed = False
+        for key in _ACTIVITY_FIELDS:
+            value = state.get(key)
+            if value is None:
+                continue
+            if key in self._activity:
+                previous_source, previous_value = self._activity[key]
+                if (source == "websocket" or source == previous_source) and value != previous_value:
+                    changed = True
+            self._activity[key] = (source, value)
 
         if self.failures:
             _LOGGER.debug("Adaptive polling recovered after %s failed polls", self.failures)
