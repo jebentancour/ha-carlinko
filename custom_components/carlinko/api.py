@@ -18,6 +18,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any
 
 import aiohttp
@@ -72,6 +73,12 @@ _FRESH_BLOB_TTL = 20.0
 
 # Authorization sentinel used for enrol when the account has no expiry window (owner accounts).
 AUTH_OWNER = 0xFFFFFFFF
+
+
+class PollResult(Enum):
+    """A response was received but did not contain usable telemetry."""
+
+    REJECTED = "rejected"
 
 
 def _control_error(err: Exception) -> HomeAssistantError:
@@ -378,32 +385,34 @@ class CarLinkoClient:
 
     def _decode_candidate(
         self, r23: str | None, r24: str | None, r77: str | None, source: str
-    ) -> dict[str, Any] | None:
-        """Decode one unified read into a tagged state, or None if it shouldn't be trusted.
+    ) -> dict[str, Any] | PollResult | None:
+        """Decode a unified read, distinguishing rejected replies from missing ones.
 
         The ``0x23`` reply gates on app mode (``230002``); any other value means the car isn't
         serving normal telemetry, so the read is dropped. ``0x24`` carries the firmware version
         (cached), and ``0x77`` is the status blob, validated before decoding (same body as the BLE
         path, no 55AA/CRC wrapper on the cloud side).
         """
+        if r23 is None:
+            return None
         if r23 != FW_LOCATION_APP_MODE:
             _LOGGER.debug("%s telemetry: not in app mode (23=%s); read stopped", _LABEL[source], r23)
-            return None
+            return PollResult.REJECTED
         _LOGGER.debug("%s telemetry: 77=%s", _LABEL[source], r77)
         if not r77:
             return None
         try:
             raw = bytes.fromhex(r77)
         except ValueError:
-            return None
+            return PollResult.REJECTED
         if not is_status_body(raw):
-            return None
+            return PollResult.REJECTED
         data = decode_blob(r77, self._control_config)
         if not data or not is_plausible(data, self._control_config):
             # A corrupt / misaligned frame: drop it so it never reaches the sensors or poisons the
             # odometer freshness gate.
             _LOGGER.debug("%s telemetry: implausible status; dropped", _LABEL[source])
-            return None
+            return PollResult.REJECTED
         fw = parse_fw_version(bytes.fromhex(r24)) if r24 else None
         if fw:
             self._last_fw = fw
@@ -412,7 +421,7 @@ class CarLinkoClient:
         data["source"] = source
         return data
 
-    async def _cloud_state_candidate(self, vehicle_id: str) -> dict[str, Any] | None:
+    async def _cloud_state_candidate(self, vehicle_id: str) -> dict[str, Any] | PollResult | None:
         """Decoded cloud telemetry for this cycle, tagged source='cloud'. None if unreachable/offline.
 
         Runs the same 23 -> 24 -> 77 sequence as BLE over ``/remoteControl`` (the cloud echoes each
@@ -466,7 +475,7 @@ class CarLinkoClient:
         data["source"] = source
         return data
 
-    async def _ble_state_candidate(self, vehicle_id: str) -> dict[str, Any] | None:
+    async def _ble_state_candidate(self, vehicle_id: str) -> dict[str, Any] | PollResult | None:
         """Decoded BLE telemetry for this cycle, tagged source='ble'. None if out of range.
 
         Runs the full 23 -> 24 -> 77 read over a short-lived connection.
@@ -491,8 +500,8 @@ class CarLinkoClient:
 
     # ---- one update cycle ----
 
-    async def poll_telemetry(self, vehicle_id: str) -> dict[str, Any] | None:
-        """Poll one cycle; return the decoded state, or None if no source answered.
+    async def poll_telemetry(self, vehicle_id: str) -> dict[str, Any] | PollResult | None:
+        """Poll one cycle and return telemetry, a rejection, or None for no response.
 
         The per-model control config lives on `/user/vehicle`, which answers even while the car
         has no signal, so fetch (and cache) it first. That way capability flags are available
@@ -504,16 +513,22 @@ class CarLinkoClient:
         await self.get_vehicle_control_config(vehicle_id)
         # A control just read state back: that is this cycle's state, so use it and skip a re-read
         # (avoids a needless BLE reconnect / cloud round-trip right after acting).
+        rejected = False
         fresh = self._take_fresh_blob()
         if fresh is not None:
             state = self._decode_fresh_blob(*fresh)
             if state is not None:
                 return state
+            rejected = True
         mode = self._transport_mode
         if mode != TRANSPORT_CLOUD:
             state = await self._ble_state_candidate(vehicle_id)
-            if state is not None or mode == TRANSPORT_BLE:
+            if isinstance(state, dict):
                 return state
+            rejected |= state is PollResult.REJECTED
+            if mode == TRANSPORT_BLE:
+                return PollResult.REJECTED if rejected else None
             if self._ble_read is not None:
                 _LOGGER.debug("BLE telemetry: no usable state; falling back to cloud")
-        return await self._cloud_state_candidate(vehicle_id)
+        state = await self._cloud_state_candidate(vehicle_id)
+        return PollResult.REJECTED if state is None and rejected else state
