@@ -17,10 +17,12 @@ class VehiclePresence:
     """Track connectable advertisements for one vehicle address."""
 
     def __init__(
-        self, hass: HomeAssistant, address: str, request_refresh: Callable[[], None]
+        self, hass: HomeAssistant, address: str | None, request_refresh: Callable[[], None],
+        discover: Callable[[], str | None] | None = None,
     ) -> None:
         self._hass = hass
-        self._address = address.upper()
+        self._address = address.upper() if address else None
+        self._discover = discover
         self._request_refresh = request_refresh
         self._listeners: set[Callable[[], None]] = set()
         self._unsubscribe: list[Callable[[], None]] = []
@@ -33,7 +35,20 @@ class VehiclePresence:
     @callback
     def async_start(self) -> None:
         """Seed presence from the cache before registering for live advertisements."""
+        if self._unsubscribe or self._expiry is not None:
+            return
         self._ignore_before = bluetooth.MONOTONIC_TIME()
+        self._async_discover()
+
+    @callback
+    def _async_discover(self) -> None:
+        self._expiry = None
+        if not self._address:
+            address = self._discover() if self._discover else None
+            if not address:
+                self._expiry = self._hass.loop.call_later(SCANNER_CHECK_INTERVAL, self._async_discover)
+                return
+            self._address = address.upper()
         info = bluetooth.async_last_service_info(self._hass, self._address, connectable=True)
         self._last_seen = info.time if info and info.time <= self._ignore_before else None
         self._async_check_expiry()

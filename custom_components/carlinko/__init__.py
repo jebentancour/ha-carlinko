@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -104,7 +105,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         client.set_control_identity(vin, user_id)
 
     if transport_mode != TRANSPORT_CLOUD:
-        await _setup_ble_transport(hass, entry, client, vin, user_id, telemetry_only)
+        resolve_address = await _setup_ble_transport(hass, entry, client, vin, user_id, telemetry_only)
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
     coordinator.telemetry_only = telemetry_only
@@ -129,13 +130,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    if transport_mode != TRANSPORT_CLOUD and (address := entry.data.get(CONF_BLE_ADDRESS)):
+    if transport_mode != TRANSPORT_CLOUD:
         def request_presence_refresh() -> None:
             entry.async_create_background_task(
                 hass, coordinator.async_request_presence_refresh(), f"{DOMAIN} presence refresh"
             )
 
-        coordinator.presence = VehiclePresence(hass, address, request_presence_refresh)
+        coordinator.presence = VehiclePresence(
+            hass, resolve_address(), request_presence_refresh, resolve_address
+        )
         coordinator.presence.async_start()
         entry.async_on_unload(coordinator.presence.async_stop)
 
@@ -217,7 +220,7 @@ async def _setup_ble_transport(
     vin: str | None,
     user_id: str | None,
     telemetry_only: bool = False,
-) -> None:
+) -> Callable[[], str | None]:
     """Resolve the BLE address and wire the BLE transport onto the client."""
     device_sn = entry.data[CONF_DEVICE_SN]
     address = entry.data.get(CONF_BLE_ADDRESS)
@@ -257,6 +260,7 @@ async def _setup_ble_transport(
         return await ble.async_send_control(hass, addr, device_sn, vin, user_id, opcode, _get_remaining)
 
     client.set_ble_transport(None if telemetry_only else _ble_send, _ble_read)
+    return _resolve_address
 
 
 def _discover_address(hass: HomeAssistant, device_sn: str) -> str | None:
