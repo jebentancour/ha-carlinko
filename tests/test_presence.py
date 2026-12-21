@@ -343,11 +343,15 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
         )
         coordinator = Mock(client=client)
         await _setup_ble_transport(Mock(), entry, coordinator, "vin", "user")
-        with patch.object(
-            ble, "async_read_telemetry", side_effect=ble.CarLinkoBleUnavailable("busy")
+        with (
+            patch.object(
+                ble,
+                "async_read_telemetry",
+                side_effect=ble.CarLinkoBleUnavailable("busy"),
+            ),
+            self.assertRaises(ble.CarLinkoBleUnavailable),
         ):
-            with self.assertRaises(ble.CarLinkoBleUnavailable):
-                await client._ble_read()
+            await client._ble_read()
         coordinator.presence.async_ble_success.assert_not_called()
         coordinator.presence.async_connection_changed.assert_called_once_with(False)
 
