@@ -133,15 +133,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     if transport_mode != TRANSPORT_CLOUD:
-        def request_presence_refresh() -> None:
+        def request_presence_refresh(departure: bool = False) -> None:
+            client.set_departure_read(departure)
             entry.async_create_background_task(
                 hass, coordinator.async_request_presence_refresh(), f"{DOMAIN} presence refresh"
             )
 
         def request_departure_refresh() -> None:
             _LOGGER.debug("Scheduling HTTPS telemetry after confirmed BLE departure")
-            client.request_departure_read()
-            request_presence_refresh()
+            request_presence_refresh(departure=True)
 
         coordinator.presence = VehiclePresence(
             hass, resolve_address(), request_presence_refresh, resolve_address,

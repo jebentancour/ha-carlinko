@@ -477,12 +477,11 @@ class CarLinkoClient:
         r23, r24, r77 = replies
         return self._decode_candidate(r23, r24, r77, "ble")
 
-    # ---- one update cycle ----
+    def set_departure_read(self, pending: bool) -> None:
+        """Only a pending departure in combined mode can override BLE priority."""
+        self._departure_read = pending and self._transport_mode == TRANSPORT_BLE_CLOUD
 
-    def request_departure_read(self) -> None:
-        """Route the next combined-mode poll directly to HTTPS once."""
-        if self._transport_mode == TRANSPORT_BLE_CLOUD:
-            self._departure_read = True
+    # ---- one update cycle ----
 
     async def poll_telemetry(self, vehicle_id: str) -> dict[str, Any] | None:
         """Poll one cycle; return the decoded state, or None if no source answered.
