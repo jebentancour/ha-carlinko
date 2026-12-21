@@ -339,8 +339,7 @@ def _in_range(hass: HomeAssistant, address: str, age: float) -> bool:
 async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIterator[_Session]:
     """Open a short-lived connection, yield a ready session, and always disconnect afterwards.
 
-    The car accepts only one BLE client, so we connect, work and disconnect quickly, leaving it
-    free for other clients between polls.
+    Keep sessions short to reduce contention with other Bluetooth clients.
     """
     info, age = _last_advertisement(hass, address)
     if info is None:
@@ -378,7 +377,8 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
 
 
 async def async_read_telemetry(
-    hass: HomeAssistant, address: str, device_sn: str
+    hass: HomeAssistant, address: str, device_sn: str,
+    on_connected: Callable[[], None] | None = None,
 ) -> tuple[str, str | None, str | None] | None:
     """One telemetry read: connect, run ``0x23`` -> ``0x24`` -> ``0x77``, disconnect.
 
@@ -390,6 +390,8 @@ async def async_read_telemetry(
 
     try:
         async with _connect(hass, address, device_sn) as session:
+            if on_connected:
+                on_connected()
             r23, _ = await session.query(CMD_FW_LOCATION)
             if r23.hex() != FW_LOCATION_APP_MODE:
                 return r23.hex(), None, None
@@ -408,6 +410,7 @@ async def async_send_control(
     user_id: str | int,
     opcode: str,
     get_remaining: Callable[[], Awaitable[int | None]] | None = None,
+    on_connected: Callable[[], None] | None = None,
 ) -> str | None:
     """One sporadic control: connect, send, enrol if needed, read result, close.
 
@@ -422,6 +425,8 @@ async def async_send_control(
     sent = False
     try:
         async with _connect(hass, address, device_sn) as session:
+            if on_connected:
+                on_connected()
             control = encrypt_control(opcode, vin, user_id)
             sent = True
             code = await session.send_control(control)

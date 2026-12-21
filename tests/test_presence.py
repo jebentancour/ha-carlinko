@@ -212,6 +212,25 @@ class TestPresence(unittest.TestCase):
         departure.assert_called_once_with()
         monitor.async_stop()
 
+    def test_established_connection_has_bounded_grace(self):
+        self.cached = SimpleNamespace(time=99, connectable=True)
+        self.monitor.async_start()
+        self.monitor.async_connection_changed(True)
+        self.tick(160)
+        self.assertTrue(self.monitor.is_home)
+        self.monitor.async_connection_changed(False)
+        self.monitor.async_connection_changed(True)
+        self.tick(189)
+        self.assertFalse(self.monitor.is_home)
+        self.monitor.async_connection_changed(False)
+        self.monitor.async_ble_success()
+        self.assertTrue(self.monitor.is_home)
+        self.tick(248)
+        self.assertTrue(self.monitor.is_home)
+        self.tick(249)
+        self.assertFalse(self.monitor.is_home)
+        self.refresh.assert_not_called()
+
     def test_stop_and_reload(self):
         self.cached = SimpleNamespace(time=99, connectable=True)
         self.monitor.async_start()

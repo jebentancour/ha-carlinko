@@ -13,6 +13,7 @@ from .ble import advertisement_max_age
 _LOGGER = logging.getLogger(__name__)
 REDISCOVERY_COOLDOWN = 60
 SCANNER_CHECK_INTERVAL = 15
+CONNECTION_GRACE = 30
 
 
 class VehiclePresence:
@@ -36,6 +37,7 @@ class VehiclePresence:
         self._last_refresh: float | None = None
         self._scanner_count: int | None = None
         self._observe_until = 0.0
+        self._connected = False
         self.is_home: bool | None = None
 
     @callback
@@ -96,6 +98,18 @@ class VehiclePresence:
         for listener in tuple(self._listeners):
             listener()
 
+    @callback
+    def async_connection_changed(self, connected: bool) -> None:
+        """Only an established session can defer an existing expiry."""
+        self._connected = connected
+
+    @callback
+    def async_ble_success(self) -> None:
+        """A successful local exchange proves proximity and already read the car."""
+        if self._address and self._scanners_available():
+            self._last_seen = bluetooth.MONOTONIC_TIME()
+            self._async_set_home(True)
+
     def _max_age(self) -> float:
         return advertisement_max_age(
             bluetooth.async_get_learned_advertising_interval(self._hass, self._address)
@@ -138,6 +152,9 @@ class VehiclePresence:
             remaining = (
                 self._last_seen + self._max_age() - now if self._last_seen is not None else 0
             )
+            # Bound the extension relative to the last evidence, never a retry.
+            if self._connected and self.is_home and remaining <= 0:
+                remaining += CONNECTION_GRACE
             if remaining > 0:
                 self._async_set_home(True)
                 delay = min(delay, remaining)
