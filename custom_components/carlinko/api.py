@@ -41,7 +41,13 @@ from .capabilities import (
     VehicleInfo,
     parse_vehicle_control_config,
 )
-from .cloud import CarLinkoAuthError, CarLinkoConnectionError, CarLinkoDeviceOfflineError, CloudTransport
+from .cloud import (
+    CarLinkoAuthError,
+    CarLinkoConnectionError,
+    CarLinkoDeviceOfflineError,
+    CarLinkoTimeoutError,
+    CloudTransport,
+)
 from .const import (
     CMD_AC_SET_TEMPERATURE_PREFIX,
     CONTROL_ACK_TIMEOUT,
@@ -175,6 +181,13 @@ class CarLinkoClient:
         except ValueError:
             return b""
 
+    async def _cloud_post_control(self, vehicle_id: str, device_sn: str, control: bytes, timeout: int) -> int | None:
+        """Post an encrypted control and return the car's result code; a timeout means it went unconfirmed."""
+        try:
+            return control_result_code(await self._cloud_post(vehicle_id, device_sn, control, timeout))
+        except CarLinkoTimeoutError as err:
+            raise CarLinkoControlNoReply(f"cloud control sent but not confirmed: {err}") from err
+
     async def _cloud_control(self, vehicle_id: str, device_sn: str, opcode: str, timeout: int) -> None:
         """Post a control over the cloud, then read state back so the next poll reflects the action.
 
@@ -186,7 +199,7 @@ class CarLinkoClient:
         if not (self._vin and self._user_id):
             raise CarLinkoConnectionError("cloud control unavailable: missing VIN/userId")
         control = encrypt_control(opcode, self._vin, self._user_id)
-        code = control_result_code(await self._cloud_post(vehicle_id, device_sn, control, timeout))
+        code = await self._cloud_post_control(vehicle_id, device_sn, control, timeout)
         _LOGGER.debug("Cloud control %s: car ack code=%s", opcode, code_hex(code))
 
         if code == CONTROL_RESULT_NOT_ENROLLED:
@@ -195,7 +208,7 @@ class CarLinkoClient:
             if remaining is not None:
                 enrol = encrypt_activate_key(self._vin, self._user_id, remaining)
                 if enrol_accepted(await self._cloud_post(vehicle_id, device_sn, enrol, timeout)):
-                    code = control_result_code(await self._cloud_post(vehicle_id, device_sn, control, timeout))
+                    code = await self._cloud_post_control(vehicle_id, device_sn, control, timeout)
                     _LOGGER.debug("Cloud control %s: car ack after enrol code=%s", opcode, code_hex(code))
 
         if code is None:

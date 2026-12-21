@@ -38,6 +38,10 @@ class CarLinkoConnectionError(Exception):
     """Could not reach CarLinko."""
 
 
+class CarLinkoTimeoutError(CarLinkoConnectionError):
+    """``/remoteControl`` gave no response in time; the car may have received the payload."""
+
+
 class CarLinkoDeviceOfflineError(CarLinkoConnectionError):
     """CarLinko accepted the request but the T-box has no cellular link (code 50043/50008)."""
 
@@ -117,6 +121,8 @@ class CloudTransport:
                 text = await resp.text()
         except aiohttp.ClientError as err:
             raise CarLinkoConnectionError(str(err)) from err
+        except TimeoutError as err:
+            raise CarLinkoConnectionError(f"no response from {self.api_base}/user/login in time") from err
         try:
             data = json.loads(text)
         except json.JSONDecodeError as err:
@@ -146,6 +152,8 @@ class CloudTransport:
                 text = await resp.text()
         except aiohttp.ClientError as err:
             raise CarLinkoConnectionError(str(err)) from err
+        except TimeoutError as err:
+            raise CarLinkoConnectionError(f"no response from {self.api_base}{path} in time") from err
         try:
             data = json.loads(text)
         except json.JSONDecodeError as err:
@@ -184,6 +192,8 @@ class CloudTransport:
                     text = await resp.text()
             except aiohttp.ClientError as err:
                 raise CarLinkoConnectionError(str(err)) from err
+            except TimeoutError as err:
+                raise CarLinkoTimeoutError("no response from remoteControl in time") from err
             try:
                 return json.loads(text)
             except json.JSONDecodeError as err:
