@@ -179,6 +179,10 @@ class TestPresence(unittest.TestCase):
         self.assertIs(self.monitor.is_home, True)
         self.refresh.assert_called_once_with()
 
+        self.tick(220)
+        self.tick(221)
+        self.assertEqual(self.refresh.call_count, 2)
+
     def test_delayed_discovery_subscribes_once(self):
         discover = Mock(side_effect=[None, self.address])
         monitor = presence.VehiclePresence(self.hass, None, self.refresh, discover)
@@ -188,6 +192,7 @@ class TestPresence(unittest.TestCase):
         self.cached = SimpleNamespace(time=110, connectable=True)
         self.tick(115)
         self.assertTrue(monitor.is_home)
+        self.refresh.assert_called_once()
         monitor.async_start()
         monitor.async_stop()
         self.cancel_advertisements.assert_called_once()

@@ -35,6 +35,7 @@ class VehiclePresence:
         self._ignore_before = 0.0
         self._last_seen: float | None = None
         self._last_refresh: float | None = None
+        self._arrival_due: float | None = None
         self._scanner_count: int | None = None
         self._observe_until = 0.0
         self._connected = False
@@ -46,6 +47,10 @@ class VehiclePresence:
         if self._unsubscribe or self._expiry is not None:
             return
         self._ignore_before = bluetooth.MONOTONIC_TIME()
+        self.is_home = None
+        self._scanner_count = None
+        self._observe_until = 0.0
+        self._arrival_due = None
         self._async_discover()
 
     @callback
@@ -60,6 +65,8 @@ class VehiclePresence:
         info = bluetooth.async_last_service_info(self._hass, self._address, connectable=True)
         self._last_seen = info.time if info and info.time <= self._ignore_before else None
         self._async_check_expiry()
+        if self.is_home and self._last_seen is not None and self._last_seen > self._ignore_before:
+            self._schedule_arrival()
         self._unsubscribe = [
             bluetooth.async_register_callback(
                 self._hass,
@@ -93,6 +100,8 @@ class VehiclePresence:
         _LOGGER.debug("BLE presence changed from %s to %s", self.is_home, value)
         departed = self.is_home is True and value is False
         self.is_home = value
+        if not value:
+            self._arrival_due = None
         if departed and self._on_departure:
             self._on_departure()
         for listener in tuple(self._listeners):
@@ -107,6 +116,7 @@ class VehiclePresence:
     def async_ble_success(self) -> None:
         """A successful local exchange proves proximity and already read the car."""
         if self._address and self._scanners_available():
+            self._arrival_due = None
             self._last_seen = bluetooth.MONOTONIC_TIME()
             self._async_set_home(True)
 
@@ -158,6 +168,11 @@ class VehiclePresence:
             if remaining > 0:
                 self._async_set_home(True)
                 delay = min(delay, remaining)
+                if self._arrival_due is not None:
+                    if now >= self._arrival_due:
+                        self._schedule_arrival()
+                    else:
+                        delay = min(delay, self._arrival_due - now)
             elif self.is_home is None and now < self._observe_until:
                 delay = min(delay, self._observe_until - now)
             else:
@@ -193,8 +208,16 @@ class VehiclePresence:
         self._last_seen = info.time
         self._async_set_home(True)
 
-        if was_away and (
-            self._last_refresh is None or now - self._last_refresh >= REDISCOVERY_COOLDOWN
-        ):
-            self._last_refresh = now
-            self._request_refresh()
+        if was_away:
+            self._schedule_arrival()
+
+    def _schedule_arrival(self) -> None:
+        """Defer a quick return until cooldown expires, provided the car stays home."""
+        now = bluetooth.MONOTONIC_TIME()
+        if self._last_refresh is not None and now < self._last_refresh + REDISCOVERY_COOLDOWN:
+            self._arrival_due = self._last_refresh + REDISCOVERY_COOLDOWN
+            _LOGGER.debug("Deferring arrival refresh during cooldown")
+            return
+        self._last_refresh = now
+        self._arrival_due = None
+        self._request_refresh()
