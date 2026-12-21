@@ -21,11 +21,13 @@ class VehiclePresence:
     def __init__(
         self, hass: HomeAssistant, address: str | None, request_refresh: Callable[[], None],
         discover: Callable[[], str | None] | None = None,
+        on_departure: Callable[[], None] | None = None,
     ) -> None:
         self._hass = hass
         self._address = address.upper() if address else None
         self._discover = discover
         self._request_refresh = request_refresh
+        self._on_departure = on_departure
         self._listeners: set[Callable[[], None]] = set()
         self._unsubscribe: list[Callable[[], None]] = []
         self._expiry: TimerHandle | None = None
@@ -87,7 +89,10 @@ class VehiclePresence:
         if value is self.is_home:
             return
         _LOGGER.debug("BLE presence changed from %s to %s", self.is_home, value)
+        departed = self.is_home is True and value is False
         self.is_home = value
+        if departed and self._on_departure:
+            self._on_departure()
         for listener in tuple(self._listeners):
             listener()
 

@@ -35,6 +35,7 @@ from .const import (
     DOMAIN,
     SETUP_OFFLINE,
     TRANSPORT_BLE,
+    TRANSPORT_BLE_CLOUD,
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
@@ -136,8 +137,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 hass, coordinator.async_request_presence_refresh(), f"{DOMAIN} presence refresh"
             )
 
+        def request_departure_refresh() -> None:
+            _LOGGER.debug("Scheduling HTTPS telemetry after confirmed BLE departure")
+            client.request_departure_read()
+            request_presence_refresh()
+
         coordinator.presence = VehiclePresence(
-            hass, resolve_address(), request_presence_refresh, resolve_address
+            hass, resolve_address(), request_presence_refresh, resolve_address,
+            on_departure=request_departure_refresh if transport_mode == TRANSPORT_BLE_CLOUD else None,
         )
         coordinator.presence.async_start()
         entry.async_on_unload(coordinator.presence.async_stop)

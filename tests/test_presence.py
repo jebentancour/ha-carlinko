@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 if importlib.util.find_spec("homeassistant"):
     from custom_components.carlinko import presence
+    from custom_components.carlinko.api import CarLinkoClient
     from custom_components.carlinko.binary_sensor import CarLinkoPresenceSensor
     from custom_components.carlinko.coordinator import CarLinkoCoordinator
 
@@ -192,6 +193,25 @@ class TestPresence(unittest.TestCase):
         self.cancel_advertisements.assert_called_once()
         self.cancel_availability.assert_called_once()
 
+    def test_confirmed_departure_only(self):
+        departure = Mock()
+        monitor = presence.VehiclePresence(self.hass, self.address, self.refresh, on_departure=departure)
+        monitor.async_start()
+        self.now = 101
+        self.receive()
+        self.scanners = 0
+        self.tick(160)
+        self.scanners = 1
+        self.tick(170)
+        self.tick(230)
+        departure.assert_not_called()
+        self.now = 235
+        self.receive()
+        self.tick(295)
+        self.tick(310)
+        departure.assert_called_once_with()
+        monitor.async_stop()
+
     def test_stop_and_reload(self):
         self.cached = SimpleNamespace(time=99, connectable=True)
         self.monitor.async_start()
@@ -241,6 +261,22 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
         await sensor.async_remove()
         monitor._async_set_home(False)
         sensor.async_write_ha_state.assert_called_once()
+
+    async def test_departure_routing(self):
+        for mode in ("ble", "cloud", "ble_cloud"):
+            with self.subTest(mode=mode):
+                client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode=mode)
+                client.get_vehicle_control_config = AsyncMock()
+                client._ble_state_candidate = AsyncMock(return_value={"source": "ble"})
+                client._cloud_state_candidate = AsyncMock(return_value={"source": "cloud"})
+                client.request_departure_read()
+                client.request_departure_read()
+                first = await client.poll_telemetry("car")
+                second = await client.poll_telemetry("car")
+                self.assertEqual(first["source"], "ble" if mode == "ble" else "cloud")
+                self.assertEqual(second["source"], "cloud" if mode == "cloud" else "ble")
+                self.assertEqual(client._cloud_state_candidate.await_count,
+                                 {"ble": 0, "cloud": 2, "ble_cloud": 1}[mode])
 
     async def test_arrival_during_poll_queues_one_follow_up(self):
         coordinator = object.__new__(CarLinkoCoordinator)
