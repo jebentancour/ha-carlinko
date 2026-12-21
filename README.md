@@ -158,15 +158,26 @@ absent.
   is accepted only if its odometer is at least the last one seen. So a stale cloud reply (for
   example after you drive out of Bluetooth range) is ignored instead of snapping the battery
   and other sensors back to an old value.
-- **Entities:** *Data Source* shows where telemetry came from (*Cloud*, *WebSocket* or
-  *Bluetooth*). *At Home* follows connectable Bluetooth advertisements independently of
-  telemetry polling. It turns off after the longer of 60 seconds or three learned
-  advertisement intervals. A fresh advertisement after confirmed absence requests one
-  telemetry refresh, with a 60-second cooldown. Departure does not trigger a read.
-- **Presence limitations:** *At Home* means Bluetooth proximity. A sleeping car that
-  stops advertising can appear Away, and a car can advertise while the official app
-  occupies its connection. The sensor is unavailable when Home Assistant reports no
-  usable Bluetooth scanners.
+- **At Home** tracks proximity to Home Assistant's Bluetooth adapters and proxies.
+  The integration listens for connectable advertisements and checks Home Assistant's
+  local advertisement cache every 15 seconds, including while waiting to discover the
+  address. It uses the original observation time. These checks make no vehicle requests.
+  *Data Source* and *Last Reading* reflect telemetry only.
+- **Arrival and departure:** a return from Away requests a telemetry refresh. Returns
+  within 60 seconds of the previous arrival request are deferred while the car stays
+  home. After 60 seconds or three learned advertisement intervals (whichever is longer)
+  without evidence of proximity, the sensor switches to Away. In *Bluetooth and cloud*
+  this requests one direct HTTPS read so a departure can be detected between scheduled
+  polls. *Bluetooth only* stays local. *Cloud only* has no presence monitor.
+- **Reception gaps:** a successful BLE read or acknowledged command renews presence.
+  An established session can delay expiry by up to 30 seconds beyond the usual timeout.
+  When scanner loss is detected, presence becomes unavailable. After recovery a fresh
+  advertisement restores Home, or a full observation window leads to Away without a
+  departure read. Older Home Assistant versions expose only registered scanner counts,
+  so some outages can go undetected.
+- **Limitations:** a sleeping vehicle can stop advertising while parked at home.
+  Intermittent reception can also produce a departure read. An advertisement does
+  not guarantee that a connection will succeed.
 - **Requirements:** a working Bluetooth adapter or ESPHome Bluetooth proxy within range of
   where the car is parked, and the Home Assistant **Bluetooth** integration set up.
 
@@ -221,8 +232,8 @@ unlocking the car for a minute, are no longer missed.
 - Without the WebSocket, the car is read once per poll interval, whether over the cloud or
   Bluetooth, so a drive is recorded as one data point per interval rather than a continuous
   stream. The WebSocket fixes this, with the security trade-off described above.
-- Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and the car
-  accepts a single BLE client at a time — if the official app is connected, Home Assistant waits.
+- Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and other
+  Bluetooth clients such as the official app may compete for access.
 - There's no per-window control (see above).
 - Only one active session per CarLinko account (see the setup tip).
 
