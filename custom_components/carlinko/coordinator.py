@@ -94,9 +94,9 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ble_present = self._ble_present()
 
         if not isinstance(state, dict):
-            if self.polling and state is None:
+            if self.polling:
                 self.update_interval = timedelta(seconds=self.polling.failed())
-            # No source responded: keep last-known values, just flag the car offline.
+            # Missing or rejected response: keep last-known values and flag the car offline.
             previous = dict(self.data) if self.data else {}
             # Capability flags come from /user/vehicle, which answers even while the car is offline;
             # merge them so capability-dependent entities are still created on a first cold refresh.
@@ -109,7 +109,11 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             previous["ble_present"] = ble_present
             return previous
 
-        return self._accept(state, ble_present)
+        accepted = self._accept(state, ble_present)
+        # Only a requested read counts as a failed attempt when the gate holds it.
+        if self.polling and accepted is not state:
+            self.update_interval = timedelta(seconds=self.polling.failed())
+        return accepted
 
     @callback
     def async_handle_push(self, blob: str) -> None:

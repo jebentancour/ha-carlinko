@@ -84,20 +84,20 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(UpdateFailed):
             await coordinator._async_update_data()
         poll.side_effect = None
-        for result in (PollResult.REJECTED, reading(odometer_km=900)):
+        for count, result in enumerate((PollResult.REJECTED, reading(odometer_km=900)), start=2):
             poll.return_value = result
             await coordinator._async_update_data()
-            self.assertEqual(coordinator.polling.failures, 1)
+            self.assertEqual(coordinator.polling.failures, count)
 
         poll.return_value = None
         await coordinator._async_update_data()
-        self.assertEqual(coordinator.update_interval, timedelta(seconds=60))
+        self.assertEqual(coordinator.update_interval, timedelta(seconds=240))
 
         coordinator.async_set_updated_data = Mock()
         for rejected in (None, reading(odometer_km=900)):
             coordinator.client.decode_push.return_value = rejected
             coordinator.async_handle_push("push")
-            self.assertEqual(coordinator.polling.failures, 2)
+            self.assertEqual(coordinator.polling.failures, 4)
         coordinator.async_set_updated_data.assert_not_called()
 
         coordinator.client.decode_push.return_value = reading(
@@ -110,6 +110,36 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         poll.side_effect = CarLinkoAuthError("expired")
         with self.assertRaises(ConfigEntryAuthFailed):
             await coordinator._async_update_data()
+
+    async def test_rejected_and_stale_polls_back_off_without_replacing_data(self):
+        for rejected in (PollResult.REJECTED, reading(odometer_km=900)):
+            for adaptive in (False, True):
+                with self.subTest(rejected=rejected, adaptive=adaptive):
+                    coordinator = self.coordinator({"adaptive_polling": adaptive, "scan_interval": 75})
+                    poll = coordinator.client.poll_telemetry
+                    poll.return_value = reading(ignition_on=True)
+                    coordinator.data = await coordinator._async_update_data()
+                    original = coordinator.data.copy()
+                    poll.return_value = rejected
+                    for seconds in (30, 60, 120, 240, 300, 300):
+                        coordinator.data = await coordinator._async_update_data()
+                        self.assertEqual(coordinator.data["online"], rejected is not PollResult.REJECTED)
+                        for key in ("last_reading", "data_source", "odometer_km", "ignition_on"):
+                            self.assertEqual(coordinator.data[key], original[key])
+                        self.assertEqual(
+                            coordinator.update_interval, timedelta(seconds=seconds if adaptive else 75)
+                        )
+
+    async def test_recovery_after_held_polls(self):
+        for fields, seconds in (({"ignition_on": True}, 30), ({"charging_status": "charging"}, 60), ({}, 300)):
+            with self.subTest(fields=fields):
+                coordinator = self.coordinator({"adaptive_polling": True})
+                poll = coordinator.client.poll_telemetry
+                poll.side_effect = [reading(), PollResult.REJECTED, reading(odometer_km=900), reading(**fields)]
+                for _ in range(4):
+                    coordinator.data = await coordinator._async_update_data()
+                self.assertEqual(coordinator.polling.failures, 0)
+                self.assertEqual(coordinator.update_interval, timedelta(seconds=seconds))
 
     async def test_manual_and_post_control_refresh(self):
         coordinator = self.coordinator({"adaptive_polling": True})
