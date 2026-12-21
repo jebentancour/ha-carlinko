@@ -219,10 +219,15 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
         monitor._async_set_home(False)
         sensor.async_write_ha_state.assert_called_once()
 
-    async def test_refresh_uses_debouncer_and_coalesces_with_active_poll(self):
-        coordinator = Mock(_polls_in_progress=1, async_request_refresh=AsyncMock())
-        await CarLinkoCoordinator.async_request_presence_refresh(coordinator)
-        coordinator.async_request_refresh.assert_not_awaited()
-        coordinator._polls_in_progress = 0
-        await CarLinkoCoordinator.async_request_presence_refresh(coordinator)
+    async def test_arrival_during_poll_queues_one_follow_up(self):
+        coordinator = object.__new__(CarLinkoCoordinator)
+        coordinator._poll_lock = asyncio.Lock()
+        coordinator._presence_pending = False
+        coordinator.async_request_refresh = AsyncMock()
+        async with coordinator._poll_lock:
+            pending = asyncio.create_task(coordinator.async_request_presence_refresh())
+            await asyncio.sleep(0)
+            await coordinator.async_request_presence_refresh()
+            coordinator.async_request_refresh.assert_not_awaited()
+        await pending
         coordinator.async_request_refresh.assert_awaited_once()

@@ -1,6 +1,7 @@
 """DataUpdateCoordinator: polls CarLinko telemetry (BLE first, then cloud) and takes WebSocket pushes, with an odometer freshness gate."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import timedelta
@@ -34,7 +35,8 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self.vehicle_id = entry.data[CONF_VEHICLE_ID]
         self.presence: VehiclePresence | None = None
-        self._polls_in_progress = 0
+        self._poll_lock = asyncio.Lock()
+        self._presence_pending = False
         # Highest odometer accepted so far: our rudimentary freshness clock (it only ever grows).
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
@@ -53,16 +55,27 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def async_request_presence_refresh(self) -> None:
-        """Reuse an in-flight read or request a refresh through HA's debouncer."""
-        if not self._polls_in_progress:
-            await self.async_request_refresh()
+        """Queue one follow-up read even on HA versions that drop busy requests."""
+        if self._presence_pending:
+            return
+        self._presence_pending = True
+        try:
+            if self._poll_lock.locked():
+                _LOGGER.debug("Queuing presence refresh behind current telemetry read")
+                async with self._poll_lock:
+                    pass
+                # Let the completing refresh release HA's debouncer first.
+                await asyncio.sleep(0)
+            if self._presence_pending:
+                _LOGGER.debug("Requesting telemetry after a presence change")
+                await self.async_request_refresh()
+        finally:
+            self._presence_pending = False
 
     async def _async_update_data(self) -> dict[str, Any]:
-        self._polls_in_progress += 1
-        try:
+        async with self._poll_lock:
+            self._presence_pending = False
             return await self._async_poll()
-        finally:
-            self._polls_in_progress -= 1
 
     async def _async_poll(self) -> dict[str, Any]:
         try:
