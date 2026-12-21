@@ -1,6 +1,7 @@
 """Track Bluetooth proximity independently of vehicle telemetry."""
 from __future__ import annotations
 
+import logging
 from asyncio import TimerHandle
 from collections.abc import Callable
 
@@ -9,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .ble import advertisement_max_age
 
+_LOGGER = logging.getLogger(__name__)
 REDISCOVERY_COOLDOWN = 60
 SCANNER_CHECK_INTERVAL = 15
 
@@ -30,6 +32,8 @@ class VehiclePresence:
         self._ignore_before = 0.0
         self._last_seen: float | None = None
         self._last_refresh: float | None = None
+        self._scanner_count: int | None = None
+        self._observe_until = 0.0
         self.is_home: bool | None = None
 
     @callback
@@ -82,6 +86,7 @@ class VehiclePresence:
     def _async_set_home(self, value: bool | None) -> None:
         if value is self.is_home:
             return
+        _LOGGER.debug("BLE presence changed from %s to %s", self.is_home, value)
         self.is_home = value
         for listener in tuple(self._listeners):
             listener()
@@ -98,10 +103,22 @@ class VehiclePresence:
             self._expiry = None
 
     def _scanners_available(self) -> bool:
-        # Newer HA versions expose scanner health as well as registration counts.
         if current_scanners := getattr(bluetooth, "async_current_scanners", None):
-            return any(scanner.connectable and scanner.scanning for scanner in current_scanners(self._hass))
-        return bool(bluetooth.async_scanner_count(self._hass, connectable=True))
+            count = sum(1 for scanner in current_scanners(self._hass)
+                        if scanner.connectable and scanner.scanning)
+        else:
+            count = bluetooth.async_scanner_count(self._hass, connectable=True)
+        previous = self._scanner_count
+        if count != previous:
+            _LOGGER.debug("Available connectable Bluetooth scanners: %d", count)
+            self._scanner_count = count
+            if not count or (previous is not None and count < previous):
+                self._last_seen = None
+                self._ignore_before = bluetooth.MONOTONIC_TIME()
+                self._async_set_home(None)
+            if count and previous is not None and (not previous or count < previous):
+                self._observe_until = bluetooth.MONOTONIC_TIME() + self._max_age()
+        return count > 0
 
     @callback
     def _async_check_expiry(self) -> None:
@@ -116,13 +133,17 @@ class VehiclePresence:
             remaining = (
                 self._last_seen + self._max_age() - now if self._last_seen is not None else 0
             )
-            self._async_set_home(remaining > 0)
             if remaining > 0:
+                self._async_set_home(True)
                 delay = min(delay, remaining)
-        else:
-            self._last_seen = None
-            self._ignore_before = bluetooth.MONOTONIC_TIME()
-            self._async_set_home(None)
+            elif self.is_home is None and now < self._observe_until:
+                delay = min(delay, self._observe_until - now)
+            else:
+                if self.is_home:
+                    _LOGGER.debug("BLE presence expired after %.1fs", self._max_age())
+                self._last_seen = None
+                self._ignore_before = max(self._ignore_before, now - self._max_age())
+                self._async_set_home(False)
         # Only checks local Bluetooth state. No scans or connections are started here.
         self._expiry = self._hass.loop.call_later(delay, self._async_check_expiry)
 
@@ -138,6 +159,7 @@ class VehiclePresence:
         now = bluetooth.MONOTONIC_TIME()
         if (
             not info.connectable
+            or not self._scanners_available()
             or info.time > now
             or info.time <= self._ignore_before
             or (self._last_seen is not None and info.time <= self._last_seen)

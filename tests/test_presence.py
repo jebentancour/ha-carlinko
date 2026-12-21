@@ -133,11 +133,34 @@ class TestPresence(unittest.TestCase):
             self.assertIsNone(self.monitor.is_home)
             current_scanners.return_value[0].scanning = True
             self.tick(160)
+            self.assertIsNone(self.monitor.is_home)
+            self.tick(220)
             self.assertIs(self.monitor.is_home, False)
-            self.now = 161
+            self.now = 221
             self.receive()
             self.assertIs(self.monitor.is_home, True)
             self.refresh.assert_called_once_with()
+
+    def test_proxy_loss_and_fresh_recovery(self):
+        self.monitor.async_start()
+        self.now = 105
+        self.receive()
+        self.scanners = 1
+        self.tick(110)
+        self.assertIsNone(self.monitor.is_home)
+        self.now = 112
+        self.receive()
+        self.assertTrue(self.monitor.is_home)
+        self.scanners = 0
+        self.tick(120)
+        self.scanners = 2
+        self.tick(140)
+        self.receive(timestamp=110)
+        self.assertIsNone(self.monitor.is_home)
+        self.now = 145
+        self.receive()
+        self.assertTrue(self.monitor.is_home)
+        self.refresh.assert_called_once()
 
     def test_stale_replay_and_cooldown(self):
         self.cached = SimpleNamespace(time=30, connectable=True)
