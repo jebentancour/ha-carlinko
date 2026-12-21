@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from .ble import advertisement_max_age
 
 REDISCOVERY_COOLDOWN = 60
-SCANNER_CHECK_INTERVAL = 60
+SCANNER_CHECK_INTERVAL = 15
 
 
 class VehiclePresence:
@@ -35,7 +35,7 @@ class VehiclePresence:
         """Seed presence from the cache before registering for live advertisements."""
         self._ignore_before = bluetooth.MONOTONIC_TIME()
         info = bluetooth.async_last_service_info(self._hass, self._address, connectable=True)
-        self._last_seen = info.time if info else None
+        self._last_seen = info.time if info and info.time <= self._ignore_before else None
         self._async_check_expiry()
         self._unsubscribe = [
             bluetooth.async_register_callback(
@@ -94,6 +94,10 @@ class VehiclePresence:
         delay = SCANNER_CHECK_INTERVAL
         if self._scanners_available():
             now = bluetooth.MONOTONIC_TIME()
+            # HA may suppress callbacks for unchanged payloads across proxies.
+            info = bluetooth.async_last_service_info(self._hass, self._address, connectable=True)
+            if info is not None:
+                self._async_advertisement(info, None)
             remaining = (
                 self._last_seen + self._max_age() - now if self._last_seen is not None else 0
             )
@@ -114,11 +118,12 @@ class VehiclePresence:
 
     @callback
     def _async_advertisement(
-        self, info: bluetooth.BluetoothServiceInfoBleak, _change: bluetooth.BluetoothChange
+        self, info: bluetooth.BluetoothServiceInfoBleak, _change: bluetooth.BluetoothChange | None
     ) -> None:
         now = bluetooth.MONOTONIC_TIME()
         if (
             not info.connectable
+            or info.time > now
             or info.time <= self._ignore_before
             or (self._last_seen is not None and info.time <= self._last_seen)
             or now - info.time >= self._max_age()

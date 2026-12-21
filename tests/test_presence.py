@@ -95,6 +95,22 @@ class TestPresence(unittest.TestCase):
         self.assertEqual(self.refresh.call_count, 2)
         self.assertEqual(listener.call_count, 3)
 
+    def test_cache_tracks_unchanged_payloads_from_other_proxies(self):
+        self.cached = SimpleNamespace(time=99, connectable=True, source="one")
+        self.monitor.async_start()
+        self.cached = SimpleNamespace(time=158, connectable=True, source="two")
+        self.tick(160)
+        self.assertTrue(self.monitor.is_home)
+        self.tick(218)
+        self.assertFalse(self.monitor.is_home)
+        self.tick(250)
+        self.assertFalse(self.monitor.is_home)
+        self.refresh.assert_not_called()
+        self.cached.time = 255
+        self.tick(260)
+        self.tick(270)
+        self.refresh.assert_called_once()
+
     def test_availability_and_learned_timeout(self):
         self.learned = 30
         self.cached = SimpleNamespace(time=99, connectable=True)
