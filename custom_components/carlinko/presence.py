@@ -1,4 +1,5 @@
 """Track Bluetooth proximity independently of vehicle telemetry."""
+
 from __future__ import annotations
 
 import logging
@@ -20,7 +21,10 @@ class VehiclePresence:
     """Track connectable advertisements for one vehicle address."""
 
     def __init__(
-        self, hass: HomeAssistant, address: str | None, request_refresh: Callable[[], None],
+        self,
+        hass: HomeAssistant,
+        address: str | None,
+        request_refresh: Callable[[], None],
         discover: Callable[[], str | None] | None = None,
         on_departure: Callable[[], None] | None = None,
     ) -> None:
@@ -59,13 +63,23 @@ class VehiclePresence:
         if not self._address:
             address = self._discover() if self._discover else None
             if not address:
-                self._expiry = self._hass.loop.call_later(SCANNER_CHECK_INTERVAL, self._async_discover)
+                self._expiry = self._hass.loop.call_later(
+                    SCANNER_CHECK_INTERVAL, self._async_discover
+                )
                 return
             self._address = address.upper()
-        info = bluetooth.async_last_service_info(self._hass, self._address, connectable=True)
-        self._last_seen = info.time if info and info.time <= self._ignore_before else None
+        info = bluetooth.async_last_service_info(
+            self._hass, self._address, connectable=True
+        )
+        self._last_seen = (
+            info.time if info and info.time <= self._ignore_before else None
+        )
         self._async_check_expiry()
-        if self.is_home and self._last_seen is not None and self._last_seen > self._ignore_before:
+        if (
+            self.is_home
+            and self._last_seen is not None
+            and self._last_seen > self._ignore_before
+        ):
             self._schedule_arrival()
         self._unsubscribe = [
             bluetooth.async_register_callback(
@@ -133,8 +147,11 @@ class VehiclePresence:
 
     def _scanners_available(self) -> bool:
         if current_scanners := getattr(bluetooth, "async_current_scanners", None):
-            count = sum(1 for scanner in current_scanners(self._hass)
-                        if scanner.connectable and scanner.scanning)
+            count = sum(
+                1
+                for scanner in current_scanners(self._hass)
+                if scanner.connectable and scanner.scanning
+            )
         else:
             count = bluetooth.async_scanner_count(self._hass, connectable=True)
         previous = self._scanner_count
@@ -156,11 +173,15 @@ class VehiclePresence:
         if self._scanners_available():
             now = bluetooth.MONOTONIC_TIME()
             # HA may suppress callbacks for unchanged payloads across proxies.
-            info = bluetooth.async_last_service_info(self._hass, self._address, connectable=True)
+            info = bluetooth.async_last_service_info(
+                self._hass, self._address, connectable=True
+            )
             if info is not None:
                 self._async_advertisement(info, None)
             remaining = (
-                self._last_seen + self._max_age() - now if self._last_seen is not None else 0
+                self._last_seen + self._max_age() - now
+                if self._last_seen is not None
+                else 0
             )
             # Bound the extension relative to the last evidence, never a retry.
             if self._connected and self.is_home and remaining <= 0:
@@ -191,7 +212,9 @@ class VehiclePresence:
 
     @callback
     def _async_advertisement(
-        self, info: bluetooth.BluetoothServiceInfoBleak, _change: bluetooth.BluetoothChange | None
+        self,
+        info: bluetooth.BluetoothServiceInfoBleak,
+        _change: bluetooth.BluetoothChange | None,
     ) -> None:
         now = bluetooth.MONOTONIC_TIME()
         if (
@@ -214,7 +237,10 @@ class VehiclePresence:
     def _schedule_arrival(self) -> None:
         """Defer a quick return until cooldown expires, provided the car stays home."""
         now = bluetooth.MONOTONIC_TIME()
-        if self._last_refresh is not None and now < self._last_refresh + REDISCOVERY_COOLDOWN:
+        if (
+            self._last_refresh is not None
+            and now < self._last_refresh + REDISCOVERY_COOLDOWN
+        ):
             self._arrival_due = self._last_refresh + REDISCOVERY_COOLDOWN
             _LOGGER.debug("Deferring arrival refresh during cooldown")
             return

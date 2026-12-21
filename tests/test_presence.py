@@ -1,4 +1,5 @@
 """Bluetooth presence tests using Home Assistant's public API boundary."""
+
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +15,9 @@ if importlib.util.find_spec("homeassistant"):
     from custom_components.carlinko.coordinator import CarLinkoCoordinator
 
 
-@unittest.skipUnless(importlib.util.find_spec("homeassistant"), "Home Assistant required")
+@unittest.skipUnless(
+    importlib.util.find_spec("homeassistant"), "Home Assistant required"
+)
 class TestPresence(unittest.TestCase):
     def setUp(self):
         self.address = "AA:BB:CC:DD:EE:FF"
@@ -127,7 +130,9 @@ class TestPresence(unittest.TestCase):
     def test_proxy_outage_and_recovery(self):
         self.cached = SimpleNamespace(time=99, connectable=True)
         with patch.object(
-            presence.bluetooth, "async_current_scanners", create=True,
+            presence.bluetooth,
+            "async_current_scanners",
+            create=True,
             return_value=[SimpleNamespace(connectable=True, scanning=False)],
         ) as current_scanners:
             self.monitor.async_start()
@@ -200,7 +205,9 @@ class TestPresence(unittest.TestCase):
 
     def test_confirmed_departure_only(self):
         departure = Mock()
-        monitor = presence.VehiclePresence(self.hass, self.address, self.refresh, on_departure=departure)
+        monitor = presence.VehiclePresence(
+            self.hass, self.address, self.refresh, on_departure=departure
+        )
         monitor.async_start()
         self.now = 101
         self.receive()
@@ -258,17 +265,24 @@ class TestPresence(unittest.TestCase):
         self.refresh.assert_called_once_with()
 
 
-@unittest.skipUnless(importlib.util.find_spec("homeassistant"), "Home Assistant required")
+@unittest.skipUnless(
+    importlib.util.find_spec("homeassistant"), "Home Assistant required"
+)
 class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_presence_only_writes_entity_state(self):
         hass = Mock(loop=asyncio.get_running_loop())
         refresh = Mock()
         monitor = presence.VehiclePresence(hass, "AA:BB:CC:DD:EE:FF", refresh)
         coordinator = Mock(presence=monitor)
-        entry = SimpleNamespace(data={
-            "vehicle_id": "car", "vehicle_plate": "Car", "vehicle_brand": "Brand",
-            "vehicle_model": "Model", "device_sn": "123",
-        })
+        entry = SimpleNamespace(
+            data={
+                "vehicle_id": "car",
+                "vehicle_plate": "Car",
+                "vehicle_brand": "Brand",
+                "vehicle_model": "Model",
+                "device_sn": "123",
+            }
+        )
         sensor = CarLinkoPresenceSensor(coordinator, entry)
         sensor.hass = hass
         sensor.entity_id = "binary_sensor.car_at_home"
@@ -289,21 +303,31 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_departure_routing(self):
         for mode in ("ble", "cloud", "ble_cloud"):
             with self.subTest(mode=mode):
-                client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode=mode)
+                client = CarLinkoClient(
+                    Mock(), "", "", "sam", "UTC", transport_mode=mode
+                )
                 client.get_vehicle_control_config = AsyncMock()
                 client._ble_state_candidate = AsyncMock(return_value={"source": "ble"})
-                client._cloud_state_candidate = AsyncMock(return_value={"source": "cloud"})
+                client._cloud_state_candidate = AsyncMock(
+                    return_value={"source": "cloud"}
+                )
                 client.set_departure_read(True)
                 client.set_departure_read(True)
                 first = await client.poll_telemetry("car")
                 second = await client.poll_telemetry("car")
                 self.assertEqual(first["source"], "ble" if mode == "ble" else "cloud")
-                self.assertEqual(second["source"], "cloud" if mode == "cloud" else "ble")
-                self.assertEqual(client._cloud_state_candidate.await_count,
-                                 {"ble": 0, "cloud": 2, "ble_cloud": 1}[mode])
+                self.assertEqual(
+                    second["source"], "cloud" if mode == "cloud" else "ble"
+                )
+                self.assertEqual(
+                    client._cloud_state_candidate.await_count,
+                    {"ble": 0, "cloud": 2, "ble_cloud": 1}[mode],
+                )
 
     async def test_return_before_queued_departure_restores_ble_priority(self):
-        client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode="ble_cloud")
+        client = CarLinkoClient(
+            Mock(), "", "", "sam", "UTC", transport_mode="ble_cloud"
+        )
         client.get_vehicle_control_config = AsyncMock()
         client._ble_state_candidate = AsyncMock(return_value={"source": "ble"})
         client._cloud_state_candidate = AsyncMock()
@@ -314,10 +338,14 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_attempt_and_serialized_ble_control(self):
         client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode="ble")
-        entry = SimpleNamespace(data={"device_sn": "123", "vehicle_id": "car", "ble_address": "AA"})
+        entry = SimpleNamespace(
+            data={"device_sn": "123", "vehicle_id": "car", "ble_address": "AA"}
+        )
         coordinator = Mock(client=client)
         await _setup_ble_transport(Mock(), entry, coordinator, "vin", "user")
-        with patch.object(ble, "async_read_telemetry", side_effect=ble.CarLinkoBleUnavailable("busy")):
+        with patch.object(
+            ble, "async_read_telemetry", side_effect=ble.CarLinkoBleUnavailable("busy")
+        ):
             with self.assertRaises(ble.CarLinkoBleUnavailable):
                 await client._ble_read()
         coordinator.presence.async_ble_success.assert_not_called()
@@ -332,9 +360,10 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return "23", "24", "77"
 
-        with patch.object(ble, "async_read_telemetry", slow_read), patch.object(
-            ble, "async_send_control", return_value=None
-        ) as send:
+        with (
+            patch.object(ble, "async_read_telemetry", slow_read),
+            patch.object(ble, "async_send_control", return_value=None) as send,
+        ):
             reading = asyncio.create_task(client._ble_read())
             await entered.wait()
             control = asyncio.create_task(client._ble_send("opcode"))
