@@ -131,7 +131,12 @@ photos aren't available.
   Ignition or movement selects the minimum, and active charging selects twice the
   minimum up to the maximum. After activity ends, the minimum continues for five
   minutes, then the interval doubles every two minutes up to the maximum as telemetry
-  arrives. An already parked car starts at the maximum. Longer parked intervals
+  arrives. The first valid reading selects the interval
+  immediately, including the maximum for an already parked car. Until that reading
+  arrives, retries start at the minimum. Missing, rejected or stale poll responses
+  keep the current interval on the first failure, then double it up to the maximum.
+  Accepted WebSocket changes such as unlocking can restart the five-minute grace
+  period. Rejected pushes leave the retry count alone. Longer parked intervals
   reduce T-box wake-ups and may delay detection of new activity until the next poll.
   Adaptive polling works with all transports, including account-free Bluetooth, and
   can be used alongside the independently enabled WebSocket option.

@@ -106,12 +106,15 @@ class TestAdaptivePolling(unittest.TestCase):
 
     def test_custom_bounds_and_unknown_startup(self):
         self.policy = AdaptivePolling(45, 80)
-        self.assertEqual(self.policy.accepted({}, 0), 80)
+        self.assertEqual(self.policy.accepted({}, 0), 45)
         self.assertEqual(self.policy.mode, "communication_failure")
+        self.assertEqual(self.policy.failed(), 80)
         self.assertEqual(self.read(1, charging_status="charging"), 80)
         self.assertEqual(self.read(2), 45)
         self.assertEqual(self.read(302), 80)
         self.policy = AdaptivePolling(45, 45)
+        self.assertEqual(self.policy.interval, 45)
+        self.assertEqual([self.policy.failed() for _ in range(3)], [45, 45, 45])
         self.assertEqual(self.read(0, ignition_on=True), 45)
         self.assertEqual(self.read(1), 45)
         self.assertEqual(self.policy.failed(), 45)

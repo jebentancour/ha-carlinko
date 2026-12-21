@@ -26,7 +26,7 @@ class AdaptivePolling:
     def __init__(self, minimum: int, maximum: int) -> None:
         self.minimum = minimum
         self.maximum = maximum
-        self.interval = maximum
+        self.interval = minimum
         self.mode = "communication_failure"
         self.failures = 0
         self._vehicle_mode: str | None = None

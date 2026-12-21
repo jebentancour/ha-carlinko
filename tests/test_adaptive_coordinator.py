@@ -48,6 +48,35 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         with patch.object(frame, "report_usage"):
             return CarLinkoCoordinator(hass, entry, client)
 
+    async def test_ble_startup_without_proxy_then_recovery(self):
+        for minimum, maximum, retries in (
+            (30, 300, [30, 60, 120, 240, 300]),
+            (45, 150, [45, 90, 150]),
+            (50, 50, [50, 50]),
+        ):
+            with self.subTest(minimum=minimum, maximum=maximum):
+                coordinator = self.coordinator({
+                    "adaptive_polling": True,
+                    "min_poll_interval": minimum,
+                    "max_poll_interval": maximum,
+                })
+                self.assertEqual(coordinator.update_interval, timedelta(seconds=minimum))
+                client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode="ble")
+                client.get_vehicle_control_config = AsyncMock(return_value=None)
+                client._ble_read = AsyncMock(return_value=None)
+                client._cloud_state_candidate = AsyncMock()
+                coordinator.client = client
+                for count, seconds in enumerate(retries, 1):
+                    coordinator.data = await coordinator._async_update_data()
+                    self.assertFalse(coordinator.data["online"])
+                    self.assertEqual(coordinator.polling.failures, count)
+                    self.assertEqual(coordinator.update_interval, timedelta(seconds=seconds))
+                client._ble_state_candidate = AsyncMock(return_value=reading(ignition_on=True))
+                coordinator.data = await coordinator._async_update_data()
+                self.assertEqual(coordinator.polling.failures, 0)
+                self.assertEqual(coordinator.update_interval, timedelta(seconds=minimum))
+                client._cloud_state_candidate.assert_not_awaited()
+
     async def test_fixed_and_reload(self):
         for options in ({}, {"adaptive_polling": False, "scan_interval": 210}):
             coordinator = self.coordinator(options)
