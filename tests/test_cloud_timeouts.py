@@ -104,6 +104,39 @@ class CloudTimeouts(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await client.get_vehicle_control_config("1"))
 
 
+class RemoteControlLog(unittest.IsolatedAsyncioTestCase):
+    async def _log(self, call, *replies) -> str:
+        with self.assertLogs(cloud._LOGGER, "DEBUG") as logs:
+            try:
+                await call(_client(*replies)._cloud)
+            except cloud.CarLinkoConnectionError as err:
+                self.error = str(err)
+        return "\n".join(logs.output)
+
+    async def test_rejected_read_logs_opcode_code_and_message(self):
+        reply = {"code": "50001", "msg": "控车失败", "data": {"deviceSn": "LONGSERIAL1"}}
+        log = await self._log(lambda c: c.query("1", "LONGSERIAL1", "77"), reply)
+        self.assertRegex(log, r"\[car \d+\] 77: code=50001 msg=控车失败 car reply=none \(\d+\.\d s\)")
+        self.assertIn("code=50001", self.error)
+        self.assertNotIn("LONGSERIAL1", log + self.error)
+
+    async def test_timeout_is_logged(self):
+        self.assertIn("23: timeout", await self._log(lambda c: c.query("1", "SN", "23"), TimeoutError()))
+
+    async def test_control_payload_is_not_logged(self):
+        reply = {"code": "0000", "msg": "ok", "data": "LONGSERIAL1__74010000"}
+        log = await self._log(lambda c: c.post_remote_control("1", "LONGSERIAL1", "66aabbcc"), reply)
+        self.assertIn("control: code=0000 msg=ok car reply=4 bytes", log)
+        self.assertNotIn("66aabbcc", log)
+        self.assertNotIn("LONGSERIAL1", log)
+
+    async def test_path_serial_stays_out_of_errors(self):
+        for reply in (TimeoutError(), {"code": "1", "data": "LONGSERIAL1"}):
+            with self.assertRaises(cloud.CarLinkoConnectionError) as raised:
+                await _client(reply)._cloud.signed_get("/netty/getConnect/2/LONGSERIAL1")
+            self.assertNotIn("LONGSERIAL1", str(raised.exception))
+
+
 class ControlTimeouts(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         for name, value in (("encrypt_control", lambda *_: b"\x74"), ("POST_CONTROL_DELAY", 0)):

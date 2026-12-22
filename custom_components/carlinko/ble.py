@@ -22,6 +22,7 @@ from .const import (
     POST_CONTROL_DELAY,
     REPLY_TIMEOUT,
 )
+from .redact import redact_text, redact_traceback
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -350,9 +351,9 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
     """
     info, age = _last_advertisement(hass, address)
     if info is None:
-        raise CarLinkoBleUnavailable(f"{address} not in BLE range")
+        raise CarLinkoBleUnavailable("car not in BLE range")
     if not _in_range(hass, address, age):
-        raise CarLinkoBleUnavailable(f"{address} not in BLE range (last advertisement {age:.0f}s ago)")
+        raise CarLinkoBleUnavailable(f"car not in BLE range (last advertisement {age:.0f}s ago)")
 
     from bleak_retry_connector import (
         BleakClientWithServiceCache,
@@ -368,9 +369,9 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
                 timeout=_CONNECT_TIMEOUT,
             )
     except TimeoutError as err:
-        raise CarLinkoBleUnavailable(f"connect to {address} timed out after {_CONNECT_BUDGET:.0f}s") from err
+        raise CarLinkoBleUnavailable(f"connection timed out after {_CONNECT_BUDGET:.0f}s") from err
     except Exception as err:
-        raise CarLinkoBleUnavailable(f"connect to {address} failed: {err}") from err
+        raise CarLinkoBleUnavailable(f"connection failed: {redact_text(err, address)}") from err
 
     session = _Session(client)
     try:
@@ -379,8 +380,8 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
     finally:
         try:
             await client.disconnect()
-        except Exception:
-            _LOGGER.debug("BLE disconnect from %s failed", address, exc_info=True)
+        except Exception as err:
+            _LOGGER.debug("BLE disconnect failed\n%s", redact_traceback(err))
 
 
 async def async_read_telemetry(
@@ -403,7 +404,7 @@ async def async_read_telemetry(
             blob = await session.read_status()
             return r23.hex(), r24.hex(), blob.hex()
     except BleakError as err:
-        raise CarLinkoBleUnavailable(f"BLE read from {address} failed: {err}") from err
+        raise CarLinkoBleUnavailable(f"BLE read failed: {redact_text(err, address)}") from err
 
 
 async def async_send_control(
@@ -456,7 +457,7 @@ async def async_send_control(
                 return None
     except (CarLinkoBleUnavailable, BleakError) as err:
         if sent:
-            raise CarLinkoControlNoReply(f"BLE control {opcode} sent but not confirmed: {err}") from err
+            raise CarLinkoControlNoReply(f"BLE control {opcode} sent but not confirmed: {redact_text(err, address)}") from err
         if isinstance(err, CarLinkoBleUnavailable):
             raise
-        raise CarLinkoBleUnavailable(f"BLE control to {address} failed: {err}") from err
+        raise CarLinkoBleUnavailable(f"BLE control failed: {redact_text(err, address)}") from err

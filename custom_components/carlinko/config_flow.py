@@ -68,6 +68,7 @@ from .const import (
     TRANSPORT_MODES,
 )
 from .models import DEFAULT_MODEL, MODELS, get_model
+from .redact import redact_traceback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -122,8 +123,10 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
             except CarLinkoConnectionError as err:
                 _LOGGER.warning("Could not reach CarLinko region %s: %s", self._region, err)
                 errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error talking to CarLinko region %s", self._region)
+            except Exception as err:
+                _LOGGER.error(
+                    "Unexpected error talking to CarLinko region %s\n%s", self._region, redact_traceback(err)
+                )
                 errors["base"] = "unknown"
             else:
                 if not self._vehicles:
@@ -159,8 +162,12 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
             except CarLinkoConnectionError as err:
                 _LOGGER.warning("Could not reach CarLinko region %s: %s", entry.data[CONF_REGION], err)
                 errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error talking to CarLinko region %s", entry.data[CONF_REGION])
+            except Exception as err:
+                _LOGGER.error(
+                    "Unexpected error talking to CarLinko region %s\n%s",
+                    entry.data[CONF_REGION],
+                    redact_traceback(err),
+                )
                 errors["base"] = "unknown"
             else:
                 return self.async_update_reload_and_abort(
@@ -205,8 +212,8 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._client is not None:
             try:
                 data[CONF_USER_ID] = await self._client.get_user_id()
-            except CarLinkoConnectionError:
-                _LOGGER.debug("Could not fetch userId at setup; will backfill later", exc_info=True)
+            except CarLinkoConnectionError as err:
+                _LOGGER.debug("Could not fetch userId at setup; will backfill later (%s)", err)
         address = self._discover_ble_devices().get(ble.device_name_from_sn(vehicle.device_sn))
         if address:
             data[CONF_BLE_ADDRESS] = address
@@ -307,8 +314,8 @@ class CarLinkoConfigFlow(ConfigFlow, domain=DOMAIN):
             for info in bluetooth.async_discovered_service_info(self.hass, connectable=True):
                 if ble.is_device_name(info.name):
                     found.setdefault(info.name, info.address)
-        except Exception:  # bluetooth integration may be unavailable during the flow
-            _LOGGER.debug("BLE discovery unavailable during config flow", exc_info=True)
+        except Exception as err:  # bluetooth integration may be unavailable during the flow
+            _LOGGER.debug("BLE discovery unavailable during config flow\n%s", redact_traceback(err))
         return found
 
     @staticmethod

@@ -62,6 +62,7 @@ from .const import (
     TRANSPORT_BLE_CLOUD,
     TRANSPORT_CLOUD,
 )
+from .redact import describe_response, redact_traceback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -160,7 +161,7 @@ class CarLinkoClient:
         info = data.get("data") or {}
         user_id = info.get("id") if isinstance(info, dict) else None
         if user_id is None:
-            raise CarLinkoConnectionError(f"/user/info has no id: {data}")
+            raise CarLinkoConnectionError(f"/user/info has no id: {describe_response(data)}")
         return str(user_id)
 
     # ---- /user/vehicle/remoteControl — actuation commands ----
@@ -487,10 +488,10 @@ class CarLinkoClient:
         except CarLinkoBleError as err:
             _LOGGER.debug("BLE telemetry: unavailable (%s)", err)
             return None
-        except Exception:
+        except Exception as err:
             # BLE is best-effort: a stray bleak/proxy error must not fail the whole update, so the
             # cloud fallback and the last-known values survive it.
-            _LOGGER.warning("BLE telemetry: read failed unexpectedly", exc_info=True)
+            _LOGGER.warning("BLE telemetry: read failed unexpectedly\n%s", redact_traceback(err))
             return None
         if not replies:
             _LOGGER.debug("BLE telemetry: car not discovered")
