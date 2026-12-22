@@ -80,7 +80,9 @@ class VehiclePresence:
         self._last_seen = (
             info.time if info and info.time <= self._ignore_before else None
         )
-        self._last_source = getattr(info, "source", None) if self._last_seen is not None else None
+        self._last_source = (
+            getattr(info, "source", None) if self._last_seen is not None else None
+        )
         if self._ble_seen is not None and (
             self._last_seen is None or self._ble_seen >= self._last_seen
         ):
@@ -260,7 +262,10 @@ class VehiclePresence:
         if (
             not info.connectable
             or not self._scanners_available()
-            or (self._scanner_sources is not None and source not in self._scanner_sources)
+            or (
+                self._scanner_sources is not None
+                and source not in self._scanner_sources
+            )
             or info.time > now
             or info.time <= self._ignore_before
             or (self._last_seen is not None and info.time <= self._last_seen)

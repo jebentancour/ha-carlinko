@@ -317,7 +317,6 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(coordinator.update_interval, timedelta(seconds=30))
         self.assertEqual(coordinator.data["data_source"], "cloud")
 
-
     def combined_coordinator(self):
         coordinator = self.coordinator({"adaptive_polling": True})
         client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode="ble_cloud")
@@ -358,7 +357,6 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         async def slow_ble(_):
             started.set()
             await finish.wait()
-            return None
 
         client._ble_state_candidate.side_effect = slow_ble
         active = asyncio.create_task(coordinator.async_refresh())
@@ -390,3 +388,25 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(asyncio.gather(active, departure), 2)
         client._decode_fresh_blob.assert_called_once_with("control result", "cloud")
         client._cloud_state_candidate.assert_not_awaited()
+
+    async def test_parked_push_keeps_departure_pending(self):
+        coordinator, client = self.combined_coordinator()
+        await coordinator.async_refresh()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_ble(_):
+            started.set()
+            await finish.wait()
+            return reading()
+
+        client._ble_state_candidate.side_effect = slow_ble
+        active = asyncio.create_task(coordinator.async_request_refresh())
+        await asyncio.wait_for(started.wait(), 1)
+        departure = asyncio.create_task(coordinator.async_request_presence_refresh(True))
+        await asyncio.sleep(0)
+        client.decode_push = Mock(return_value=reading(source="websocket"))
+        coordinator.async_handle_push("parked")
+        finish.set()
+        await asyncio.wait_for(asyncio.gather(active, departure), 2)
+        client._cloud_state_candidate.assert_awaited_once()
+        self.assertEqual(coordinator.data["data_source"], "cloud")

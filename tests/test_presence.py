@@ -133,7 +133,9 @@ class TestPresence(unittest.TestCase):
             presence.bluetooth,
             "async_current_scanners",
             create=True,
-            return_value=[SimpleNamespace(connectable=True, scanning=False, source="proxy")],
+            return_value=[
+                SimpleNamespace(connectable=True, scanning=False, source="proxy")
+            ],
         ) as current_scanners:
             self.monitor.async_start()
             self.assertIsNone(self.monitor.is_home)
