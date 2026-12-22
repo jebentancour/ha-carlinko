@@ -110,6 +110,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if transport_mode != TRANSPORT_CLOUD:
         resolve_address = await _setup_ble_transport(hass, entry, coordinator, vin, user_id, telemetry_only)
 
+        def request_presence_refresh(departure: bool = False) -> None:
+            entry.async_create_background_task(
+                hass, coordinator.async_request_presence_refresh(departure), f"{DOMAIN} presence refresh"
+            )
+
+        def request_departure_refresh() -> None:
+            _LOGGER.debug("Scheduling HTTPS telemetry after confirmed BLE departure")
+            request_presence_refresh(departure=True)
+
+        coordinator.presence = VehiclePresence(
+            hass, resolve_address(), request_presence_refresh, resolve_address,
+            on_departure=request_departure_refresh if transport_mode == TRANSPORT_BLE_CLOUD else None,
+        )
+
     coordinator.telemetry_only = telemetry_only
     await coordinator.async_config_entry_first_refresh()
 
@@ -132,20 +146,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
-    if transport_mode != TRANSPORT_CLOUD:
-        def request_presence_refresh(departure: bool = False) -> None:
-            entry.async_create_background_task(
-                hass, coordinator.async_request_presence_refresh(departure), f"{DOMAIN} presence refresh"
-            )
-
-        def request_departure_refresh() -> None:
-            _LOGGER.debug("Scheduling HTTPS telemetry after confirmed BLE departure")
-            request_presence_refresh(departure=True)
-
-        coordinator.presence = VehiclePresence(
-            hass, resolve_address(), request_presence_refresh, resolve_address,
-            on_departure=request_departure_refresh if transport_mode == TRANSPORT_BLE_CLOUD else None,
-        )
+    if coordinator.presence is not None:
         coordinator.presence.async_start()
         entry.async_on_unload(coordinator.presence.async_stop)
 
@@ -265,7 +266,7 @@ async def _setup_ble_transport(
             try:
                 replies = await ble.async_read_telemetry(hass, addr, device_sn, on_connected=_connected)
                 if replies and replies[2] and coordinator.presence:
-                    coordinator.presence.async_ble_success()
+                    coordinator.presence.async_ble_success(addr)
                 return replies
             finally:
                 _disconnected()
@@ -288,7 +289,7 @@ async def _setup_ble_transport(
                     hass, addr, device_sn, vin, user_id, opcode, _get_remaining, on_connected=_connected
                 )
                 if coordinator.presence:
-                    coordinator.presence.async_ble_success()
+                    coordinator.presence.async_ble_success(addr)
                 return result
             finally:
                 _disconnected()

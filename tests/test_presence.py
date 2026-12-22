@@ -175,6 +175,26 @@ class TestPresence(unittest.TestCase):
             self.assertIs(monitor.is_home, False)
             departure.assert_not_called()
 
+    def test_startup_ble_success_outlives_cached_advertisement(self):
+        self.cached = SimpleNamespace(time=40, connectable=True)
+        self.monitor.async_ble_success(self.address)
+        self.monitor.async_start()
+        self.assertTrue(self.monitor.is_home)
+        self.refresh.assert_not_called()
+
+    def test_ble_success_resolves_address_without_extra_refresh(self):
+        monitor = presence.VehiclePresence(
+            self.hass, None, self.refresh, discover=lambda: None
+        )
+        self.addCleanup(monitor.async_stop)
+        monitor.async_start()
+        self.now = 110
+        self.cached = SimpleNamespace(time=110, connectable=True)
+        monitor.async_ble_success(self.address)
+        self.assertTrue(monitor.is_home)
+        self.assertIsNotNone(self.advertisement)
+        self.refresh.assert_not_called()
+
     def test_proxy_loss_and_fresh_recovery(self):
         self.monitor.async_start()
         self.now = 105

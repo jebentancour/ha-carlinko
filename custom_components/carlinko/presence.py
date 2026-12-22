@@ -43,6 +43,8 @@ class VehiclePresence:
         self._scanner_count: int | None = None
         self._scanner_sources: set[str] | None = None
         self._last_source: str | None = None
+        self._ble_seen: float | None = None
+        self._started = False
         self._observe_until = 0.0
         self._connected = False
         self.is_home: bool | None = None
@@ -50,8 +52,9 @@ class VehiclePresence:
     @callback
     def async_start(self) -> None:
         """Seed presence from the cache before registering for live advertisements."""
-        if self._unsubscribe or self._expiry is not None:
+        if self._started:
             return
+        self._started = True
         self._ignore_before = bluetooth.MONOTONIC_TIME()
         self.is_home = None
         self._scanner_count = None
@@ -78,11 +81,17 @@ class VehiclePresence:
             info.time if info and info.time <= self._ignore_before else None
         )
         self._last_source = getattr(info, "source", None) if self._last_seen is not None else None
+        if self._ble_seen is not None and (
+            self._last_seen is None or self._ble_seen >= self._last_seen
+        ):
+            self._last_seen = self._ble_seen
+            self._last_source = None
         self._async_check_expiry()
         if (
             self.is_home
             and self._last_seen is not None
             and self._last_seen > self._ignore_before
+            and self._ble_seen is None
         ):
             self._schedule_arrival()
         self._unsubscribe = [
@@ -100,6 +109,8 @@ class VehiclePresence:
     @callback
     def async_stop(self) -> None:
         """Remove Bluetooth subscriptions and the presence timeout."""
+        self._started = False
+        self._ble_seen = None
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
@@ -131,11 +142,17 @@ class VehiclePresence:
         self._connected = connected
 
     @callback
-    def async_ble_success(self) -> None:
+    def async_ble_success(self, address: str | None = None) -> None:
         """A successful local exchange proves proximity and already read the car."""
-        if self._address and self._scanners_available():
+        self._ble_seen = bluetooth.MONOTONIC_TIME()
+        if not self._address and address:
+            self._address = address.upper()
+            if self._started:
+                self._async_cancel_expiry()
+                self._async_discover()
+        if self._started and self._address and self._scanners_available():
             self._arrival_due = None
-            self._last_seen = bluetooth.MONOTONIC_TIME()
+            self._last_seen = self._ble_seen
             self._last_source = None
             self._async_set_home(True)
 
