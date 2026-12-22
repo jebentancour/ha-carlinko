@@ -133,7 +133,7 @@ class TestPresence(unittest.TestCase):
             presence.bluetooth,
             "async_current_scanners",
             create=True,
-            return_value=[SimpleNamespace(connectable=True, scanning=False)],
+            return_value=[SimpleNamespace(connectable=True, scanning=False, source="proxy")],
         ) as current_scanners:
             self.monitor.async_start()
             self.assertIsNone(self.monitor.is_home)
@@ -143,9 +143,37 @@ class TestPresence(unittest.TestCase):
             self.tick(220)
             self.assertIs(self.monitor.is_home, False)
             self.now = 221
-            self.receive()
+            self.receive(source="proxy")
             self.assertIs(self.monitor.is_home, True)
             self.refresh.assert_called_once_with()
+
+    def test_scanner_swap_and_connection_pause(self):
+        departure = Mock()
+        monitor = presence.VehiclePresence(
+            self.hass, self.address, self.refresh, on_departure=departure
+        )
+        self.addCleanup(monitor.async_stop)
+        one = SimpleNamespace(source="one", connectable=True, scanning=True)
+        two = SimpleNamespace(source="two", connectable=True, scanning=True)
+        self.cached = SimpleNamespace(time=99, connectable=True, source="one")
+        with patch.object(
+            presence.bluetooth, "async_current_scanners", return_value=[one, two]
+        ) as scanners:
+            monitor.async_start()
+            scanners.return_value = [one]
+            self.now = 110
+            self.receive(source="one")
+            self.assertTrue(monitor.is_home)
+            one.scanning = False
+            one.connecting_count = 1
+            self.tick(120)
+            self.assertTrue(monitor.is_home)
+            scanners.return_value = [two]
+            self.tick(170)
+            self.assertIsNone(monitor.is_home)
+            self.tick(230)
+            self.assertIs(monitor.is_home, False)
+            departure.assert_not_called()
 
     def test_proxy_loss_and_fresh_recovery(self):
         self.monitor.async_start()

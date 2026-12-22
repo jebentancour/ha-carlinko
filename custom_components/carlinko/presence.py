@@ -41,6 +41,8 @@ class VehiclePresence:
         self._last_refresh: float | None = None
         self._arrival_due: float | None = None
         self._scanner_count: int | None = None
+        self._scanner_sources: set[str] | None = None
+        self._last_source: str | None = None
         self._observe_until = 0.0
         self._connected = False
         self.is_home: bool | None = None
@@ -53,6 +55,7 @@ class VehiclePresence:
         self._ignore_before = bluetooth.MONOTONIC_TIME()
         self.is_home = None
         self._scanner_count = None
+        self._scanner_sources = None
         self._observe_until = 0.0
         self._arrival_due = None
         self._async_discover()
@@ -74,6 +77,7 @@ class VehiclePresence:
         self._last_seen = (
             info.time if info and info.time <= self._ignore_before else None
         )
+        self._last_source = getattr(info, "source", None) if self._last_seen is not None else None
         self._async_check_expiry()
         if (
             self.is_home
@@ -132,6 +136,7 @@ class VehiclePresence:
         if self._address and self._scanners_available():
             self._arrival_due = None
             self._last_seen = bluetooth.MONOTONIC_TIME()
+            self._last_source = None
             self._async_set_home(True)
 
     def _max_age(self) -> float:
@@ -146,24 +151,41 @@ class VehiclePresence:
             self._expiry = None
 
     def _scanners_available(self) -> bool:
+        sources = None
         if current_scanners := getattr(bluetooth, "async_current_scanners", None):
-            count = sum(
-                1
+            sources = {
+                scanner.source
                 for scanner in current_scanners(self._hass)
-                if scanner.connectable and scanner.scanning
-            )
+                if scanner.connectable
+                and (scanner.scanning or getattr(scanner, "connecting_count", 0))
+            }
+            count = len(sources)
         else:
             count = bluetooth.async_scanner_count(self._hass, connectable=True)
         previous = self._scanner_count
-        if count != previous:
+        previous_sources = self._scanner_sources
+        self._scanner_count = count
+        self._scanner_sources = sources
+        if sources is not None:
+            coverage_lost = (
+                bool(previous_sources) and sources.isdisjoint(previous_sources)
+            ) or (self._last_source is not None and self._last_source not in sources)
+        else:
+            coverage_lost = previous is not None and count < previous
+        if count != previous or sources != previous_sources:
+            now = bluetooth.MONOTONIC_TIME()
             _LOGGER.debug("Available connectable Bluetooth scanners: %d", count)
-            self._scanner_count = count
-            if not count or (previous is not None and count < previous):
+            if not count or coverage_lost:
+                last_seen = self._last_seen
                 self._last_seen = None
-                self._ignore_before = bluetooth.MONOTONIC_TIME()
+                self._last_source = None
+                if not count or sources is None:
+                    self._ignore_before = now
+                elif last_seen is not None:
+                    self._ignore_before = max(self._ignore_before, last_seen)
                 self._async_set_home(None)
-            if count and previous is not None and (not previous or count < previous):
-                self._observe_until = bluetooth.MONOTONIC_TIME() + self._max_age()
+            if count and (previous == 0 or coverage_lost):
+                self._observe_until = now + self._max_age()
         return count > 0
 
     @callback
@@ -217,9 +239,11 @@ class VehiclePresence:
         _change: bluetooth.BluetoothChange | None,
     ) -> None:
         now = bluetooth.MONOTONIC_TIME()
+        source = getattr(info, "source", None)
         if (
             not info.connectable
             or not self._scanners_available()
+            or (self._scanner_sources is not None and source not in self._scanner_sources)
             or info.time > now
             or info.time <= self._ignore_before
             or (self._last_seen is not None and info.time <= self._last_seen)
@@ -229,6 +253,7 @@ class VehiclePresence:
 
         was_away = self.is_home is False
         self._last_seen = info.time
+        self._last_source = source
         self._async_set_home(True)
 
         if was_away:
