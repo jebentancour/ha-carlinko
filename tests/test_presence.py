@@ -311,8 +311,8 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
                 client._cloud_state_candidate = AsyncMock(
                     return_value={"source": "cloud"}
                 )
-                client.set_departure_read(True)
-                client.set_departure_read(True)
+                client.set_departure_read(0.0)
+                client.set_departure_read(0.0)
                 first = await client.poll_telemetry("car")
                 second = await client.poll_telemetry("car")
                 self.assertEqual(first["source"], "ble" if mode == "ble" else "cloud")
@@ -331,8 +331,8 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
         client.get_vehicle_control_config = AsyncMock()
         client._ble_state_candidate = AsyncMock(return_value={"source": "ble"})
         client._cloud_state_candidate = AsyncMock()
-        client.set_departure_read(True)
-        client.set_departure_read(False)
+        client.set_departure_read(0.0)
+        client.set_departure_read(None)
         self.assertEqual(await client.poll_telemetry("car"), {"source": "ble"})
         client._cloud_state_candidate.assert_not_awaited()
 
@@ -381,12 +381,17 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
     async def test_arrival_during_poll_queues_one_follow_up(self):
         coordinator = object.__new__(CarLinkoCoordinator)
         coordinator._poll_lock = asyncio.Lock()
-        coordinator._presence_pending = False
-        coordinator.async_request_refresh = AsyncMock()
+        coordinator._presence_pending = None
+        coordinator._presence_worker_running = False
+
+        async def refresh():
+            coordinator._presence_pending = None
+
+        coordinator.async_refresh = AsyncMock(side_effect=refresh)
         async with coordinator._poll_lock:
             pending = asyncio.create_task(coordinator.async_request_presence_refresh())
             await asyncio.sleep(0)
             await coordinator.async_request_presence_refresh()
-            coordinator.async_request_refresh.assert_not_awaited()
+            coordinator.async_refresh.assert_not_awaited()
         await pending
-        coordinator.async_request_refresh.assert_awaited_once()
+        coordinator.async_refresh.assert_awaited_once()

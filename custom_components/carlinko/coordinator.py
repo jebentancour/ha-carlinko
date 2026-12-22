@@ -42,7 +42,8 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.vehicle_id = entry.data[CONF_VEHICLE_ID]
         self.presence: VehiclePresence | None = None
         self._poll_lock = asyncio.Lock()
-        self._presence_pending = False
+        self._presence_pending: tuple[float, bool] | None = None
+        self._presence_worker_running = False
         # Highest odometer accepted so far: our rudimentary freshness clock (it only ever grows).
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
@@ -68,27 +69,34 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=interval),
         )
 
-    async def async_request_presence_refresh(self) -> None:
-        """Queue one follow-up read even on HA versions that drop busy requests."""
-        if self._presence_pending:
+    async def async_request_presence_refresh(self, departure: bool = False) -> None:
+        """Coalesce transitions while allowing a new transition during a read."""
+        if self._presence_pending is None or self._presence_pending[1] != departure:
+            self._presence_pending = (time.monotonic(), departure)
+        if self._presence_worker_running:
             return
-        self._presence_pending = True
+        self._presence_worker_running = True
         try:
-            if self._poll_lock.locked():
-                _LOGGER.debug("Queuing presence refresh behind current telemetry read")
-                async with self._poll_lock:
-                    pass
-                # Let the completing refresh release HA's debouncer first.
-                await asyncio.sleep(0)
-            if self._presence_pending:
-                _LOGGER.debug("Requesting telemetry after a presence change")
-                await self.async_request_refresh()
+            while self._presence_pending is not None:
+                if self._poll_lock.locked():
+                    async with self._poll_lock:
+                        pass
+                if self._presence_pending is not None:
+                    # Pushes cancel HA's debounced requests. Use the coordinator's
+                    # immediate refresh for this already coalesced, entry-owned task.
+                    request = self._presence_pending
+                    await self.async_refresh()
+                    if self._presence_pending is request:
+                        break  # A coordinator shutting down can decline a refresh.
         finally:
-            self._presence_pending = False
+            self._presence_worker_running = False
 
     async def _async_update_data(self) -> dict[str, Any]:
         async with self._poll_lock:
-            self._presence_pending = False
+            request = self._presence_pending
+            self._presence_pending = None
+            if request and request[1]:
+                self.client.set_departure_read(request[0])
             return await self._async_poll()
 
     async def _async_poll(self) -> dict[str, Any]:
@@ -120,6 +128,16 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Only a requested read counts as a failed attempt when the gate holds it.
         if self.polling and accepted is not state:
             self.update_interval = timedelta(seconds=self.polling.failed())
+        pending = self._presence_pending
+        if (
+            accepted is state
+            and pending is not None
+            and pending[1]
+            and state.get("source") == "cloud"
+            and self.client.fallback_started_at is not None
+            and self.client.fallback_started_at >= pending[0]
+        ):
+            self._presence_pending = None
         return accepted
 
     @callback

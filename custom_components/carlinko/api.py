@@ -118,7 +118,8 @@ class CarLinkoClient:
     ) -> None:
         self._cloud = CloudTransport(session, email, password, region, time_zone)
         self._transport_mode = transport_mode
-        self._departure_read = False
+        self._departure_read: float | None = None
+        self.fallback_started_at: float | None = None
         self._device_sn = device_sn
         self._telemetry_only = telemetry_only
         # BLE transport callables, injected by __init__.py (keep this client HA/bleak-free).
@@ -499,9 +500,11 @@ class CarLinkoClient:
         r23, r24, r77 = replies
         return self._decode_candidate(r23, r24, r77, "ble")
 
-    def set_departure_read(self, pending: bool) -> None:
+    def set_departure_read(self, departed_at: float | None) -> None:
         """Only a pending departure in combined mode can override BLE priority."""
-        self._departure_read = pending and self._transport_mode == TRANSPORT_BLE_CLOUD
+        self._departure_read = (
+            departed_at if self._transport_mode == TRANSPORT_BLE_CLOUD else None
+        )
 
     # ---- one update cycle ----
 
@@ -516,20 +519,22 @@ class CarLinkoClient:
         cloud only when BLE gave no usable state, so each cycle makes a single read.
         """
         departure = self._departure_read
-        self._departure_read = False
+        self._departure_read = None
+        self.fallback_started_at = None
         await self.get_vehicle_control_config(vehicle_id)
-        if departure:
-            self._take_fresh_blob()  # Discard any readback from before departure.
-            return await self._cloud_state_candidate(vehicle_id)
-        # A control just read state back: that is this cycle's state, so use it and skip a re-read
-        # (avoids a needless BLE reconnect / cloud round-trip right after acting).
+        # Reuse a current control readback, but never use a pre-departure snapshot.
         rejected = False
+        readback_at = self._fresh_blob[0] if self._fresh_blob else None
         fresh = self._take_fresh_blob()
-        if fresh is not None:
+        if fresh is not None and (
+            departure is None or (readback_at is not None and readback_at >= departure)
+        ):
             state = self._decode_fresh_blob(*fresh)
             if state is not None:
                 return state
             rejected = True
+        if departure is not None:
+            return await self._cloud_state_candidate(vehicle_id)
         mode = self._transport_mode
         if mode != TRANSPORT_CLOUD:
             state = await self._ble_state_candidate(vehicle_id)
@@ -540,5 +545,7 @@ class CarLinkoClient:
                 return PollResult.REJECTED if rejected else None
             if self._ble_read is not None:
                 _LOGGER.debug("BLE telemetry: no usable state; falling back to cloud")
+        if mode == TRANSPORT_BLE_CLOUD:
+            self.fallback_started_at = time.monotonic()
         state = await self._cloud_state_candidate(vehicle_id)
         return PollResult.REJECTED if state is None and rejected else state

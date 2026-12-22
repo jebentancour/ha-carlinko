@@ -304,9 +304,8 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         )
         active = asyncio.create_task(coordinator.async_refresh())
         await asyncio.wait_for(started.wait(), 1)
-        client.set_departure_read(True)
         requests = [
-            asyncio.create_task(coordinator.async_request_presence_refresh())
+            asyncio.create_task(coordinator.async_request_presence_refresh(departure=True))
             for _ in range(2)
         ]
         await asyncio.sleep(0)
@@ -317,3 +316,77 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         client._ble_state_candidate.assert_awaited_once()
         self.assertEqual(coordinator.update_interval, timedelta(seconds=30))
         self.assertEqual(coordinator.data["data_source"], "cloud")
+
+
+    def combined_coordinator(self):
+        coordinator = self.coordinator({"adaptive_polling": True})
+        client = CarLinkoClient(Mock(), "", "", "sam", "UTC", transport_mode="ble_cloud")
+        client.get_vehicle_control_config = AsyncMock()
+        client._ble_state_candidate = AsyncMock(side_effect=lambda _: reading())
+        client._cloud_state_candidate = AsyncMock(side_effect=lambda _: reading(source="cloud"))
+        coordinator.client = client
+        return coordinator, client
+
+    async def test_return_during_departure_read_survives_websocket_push(self):
+        coordinator, client = self.combined_coordinator()
+        await coordinator.async_refresh()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_cloud(_):
+            started.set()
+            await finish.wait()
+            return reading(source="cloud")
+
+        client._cloud_state_candidate.side_effect = slow_cloud
+        departure = asyncio.create_task(coordinator.async_request_presence_refresh(True))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            await coordinator.async_request_presence_refresh()
+            client.decode_push = Mock(return_value=reading(source="websocket"))
+            coordinator.async_handle_push("parked")
+        finally:
+            finish.set()
+            await asyncio.wait_for(departure, 2)
+        client._cloud_state_candidate.assert_awaited_once()
+        self.assertEqual(client._ble_state_candidate.await_count, 2)
+        self.assertEqual(coordinator.data["data_source"], "ble")
+
+    async def test_fallback_after_departure_satisfies_pending_refresh(self):
+        coordinator, client = self.combined_coordinator()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_ble(_):
+            started.set()
+            await finish.wait()
+            return None
+
+        client._ble_state_candidate.side_effect = slow_ble
+        active = asyncio.create_task(coordinator.async_refresh())
+        await asyncio.wait_for(started.wait(), 1)
+        departure = asyncio.create_task(coordinator.async_request_presence_refresh(True))
+        await asyncio.sleep(0)
+        finish.set()
+        await asyncio.wait_for(asyncio.gather(active, departure), 2)
+        client._cloud_state_candidate.assert_awaited_once()
+        client._ble_state_candidate.assert_awaited_once()
+
+    async def test_departure_preserves_newer_control_readback(self):
+        coordinator, client = self.combined_coordinator()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_ble(_):
+            started.set()
+            await finish.wait()
+            return reading()
+
+        client._ble_state_candidate.side_effect = slow_ble
+        active = asyncio.create_task(coordinator.async_refresh())
+        await asyncio.wait_for(started.wait(), 1)
+        departure = asyncio.create_task(coordinator.async_request_presence_refresh(True))
+        await asyncio.sleep(0)
+        client._stash_fresh_blob("control result", "cloud")
+        client._decode_fresh_blob = Mock(return_value=reading(source="cloud", ignition_on=True))
+        finish.set()
+        await asyncio.wait_for(asyncio.gather(active, departure), 2)
+        client._decode_fresh_blob.assert_called_once_with("control result", "cloud")
+        client._cloud_state_candidate.assert_not_awaited()

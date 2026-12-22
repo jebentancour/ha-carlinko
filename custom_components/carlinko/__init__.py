@@ -134,9 +134,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     if transport_mode != TRANSPORT_CLOUD:
         def request_presence_refresh(departure: bool = False) -> None:
-            client.set_departure_read(departure)
             entry.async_create_background_task(
-                hass, coordinator.async_request_presence_refresh(), f"{DOMAIN} presence refresh"
+                hass, coordinator.async_request_presence_refresh(departure), f"{DOMAIN} presence refresh"
             )
 
         def request_departure_refresh() -> None:
