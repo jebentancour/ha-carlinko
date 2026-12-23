@@ -81,6 +81,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if self._poll_lock.locked():
                     async with self._poll_lock:
                         pass
+                self._cancel_departure_if_home()
                 if self._presence_pending is not None:
                     # Pushes cancel HA's debounced requests. Use the coordinator's
                     # immediate refresh for this already coalesced, entry-owned task.
@@ -91,8 +92,17 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finally:
             self._presence_worker_running = False
 
+    def _cancel_departure_if_home(self) -> None:
+        if (
+            self._presence_pending and self._presence_pending[1]
+            and self.presence is not None and self.presence.is_home is True
+        ):
+            _LOGGER.debug("Skipping queued HTTPS departure refresh: BLE presence is Home")
+            self._presence_pending = None
+
     async def _async_update_data(self) -> dict[str, Any]:
         async with self._poll_lock:
+            self._cancel_departure_if_home()
             request = self._presence_pending
             self._presence_pending = None
             if request and request[1]:

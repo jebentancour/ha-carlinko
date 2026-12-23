@@ -410,3 +410,29 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(asyncio.gather(active, departure), 2)
         client._cloud_state_candidate.assert_awaited_once()
         self.assertEqual(coordinator.data["data_source"], "cloud")
+
+    async def test_ble_success_cancels_departure_queued_during_poll(self):
+        coordinator, client = self.combined_coordinator()
+        coordinator.presence = Mock(is_home=False)
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_ble(_):
+            started.set()
+            await finish.wait()
+            coordinator.presence.is_home = True
+            return reading()
+
+        client._ble_state_candidate.side_effect = slow_ble
+        active = asyncio.create_task(coordinator.async_refresh())
+        await asyncio.wait_for(started.wait(), 1)
+        departure = asyncio.create_task(
+            coordinator.async_request_presence_refresh(departure=True)
+        )
+        await asyncio.sleep(0)
+        finish.set()
+        await asyncio.wait_for(asyncio.gather(active, departure), 2)
+
+        client._ble_state_candidate.assert_awaited_once()
+        client._cloud_state_candidate.assert_not_awaited()
+        self.assertIsNone(coordinator._presence_pending)
+        self.assertEqual(coordinator.data["data_source"], "ble")
