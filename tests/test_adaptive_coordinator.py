@@ -326,6 +326,39 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
         coordinator.client = client
         return coordinator, client
 
+    async def test_departure_interrupts_maximum_parked_interval(self):
+        coordinator, client = self.combined_coordinator()
+        coordinator.presence = Mock(is_home=True)
+        await coordinator.async_refresh()
+        self.assertEqual(coordinator.update_interval, timedelta(seconds=300))
+
+        coordinator.presence.is_home = False
+        client._cloud_state_candidate.side_effect = None
+        client._cloud_state_candidate.return_value = reading(
+            source="cloud", ignition_on=True
+        )
+        await coordinator.async_request_presence_refresh(departure=True)
+        client._ble_state_candidate.assert_awaited_once()
+        client._cloud_state_candidate.assert_awaited_once()
+        self.assertEqual(coordinator.update_interval, timedelta(seconds=30))
+
+    async def test_stale_presence_requests_discarded_after_poll(self):
+        for departure, current in ((False, False), (False, None), (True, None)):
+            with self.subTest(departure=departure, current=current):
+                coordinator, client = self.combined_coordinator()
+                coordinator.presence = Mock(is_home=not departure)
+                async with coordinator._poll_lock:
+                    task = asyncio.create_task(
+                        coordinator.async_request_presence_refresh(departure)
+                    )
+                    await asyncio.sleep(0)
+                    self.assertIsNotNone(coordinator._presence_pending)
+                    coordinator.presence.is_home = current
+                await asyncio.wait_for(task, 2)
+                self.assertIsNone(coordinator._presence_pending)
+                client._ble_state_candidate.assert_not_awaited()
+                client._cloud_state_candidate.assert_not_awaited()
+
     async def test_return_during_departure_read_survives_websocket_push(self):
         coordinator, client = self.combined_coordinator()
         await coordinator.async_refresh()

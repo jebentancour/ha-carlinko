@@ -433,6 +433,7 @@ class TestPresenceIntegration(unittest.IsolatedAsyncioTestCase):
         coordinator._poll_lock = asyncio.Lock()
         coordinator._presence_pending = None
         coordinator._presence_worker_running = False
+        coordinator.presence = Mock(is_home=True)
 
         async def refresh():
             coordinator._presence_pending = None
