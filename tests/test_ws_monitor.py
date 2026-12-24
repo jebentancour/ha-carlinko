@@ -69,5 +69,19 @@ class StatusFrames(unittest.TestCase):
         self.assertEqual(self.received, [])
 
 
+class FrameLog(unittest.TestCase):
+    def test_identifiers_are_hidden_and_the_blob_kept(self):
+        monitor = ws_monitor.WebSocketMonitor(None, "sam", "987654321", "LONGSERIAL1", on_status=lambda _blob: None)
+        frame = {"action": 9, "data": {"sn": "x1", "vehicleId": 5, "note": "LONGSERIAL1", "raw": f"LONGSERIAL1__{BLOB}"}}
+        with self.assertLogs(ws_monitor._LOGGER, "DEBUG") as logs:
+            monitor._frame(json.dumps(frame))
+            monitor._frame("hello LONGSERIAL1 987654321")
+            monitor._frame(_status(ws_monitor.MSG_PUSH))
+        text = "\n".join(logs.output)
+        for secret in ("LONGSERIAL1", "987654321", "x1", '"vehicleId": 5'):
+            self.assertNotIn(secret, text)
+        self.assertEqual(text.count(BLOB), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ import aiohttp
 
 from .cloud import CarLinkoConnectionError, CloudTransport
 from .const import CODE_TOKEN_EXPIRED, USER_AGENT
+from .redact import redact_json, redact_text, redact_traceback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,7 +92,7 @@ class WebSocketMonitor:
                 except asyncio.CancelledError:
                     raise
                 except Exception as err:  # keep monitoring whatever goes wrong
-                    _LOGGER.debug("WS session ended: %s: %s", type(err).__name__, err)
+                    _LOGGER.debug("WS session ended: %s: %s", type(err).__name__, self._text(err))
                 self._set_status(STATUS_DISCONNECTED)
                 _LOGGER.debug("WS reconnecting in %s s", delay)
                 await asyncio.sleep(delay)
@@ -107,7 +108,7 @@ class WebSocketMonitor:
             _LOGGER.debug("WS discovery failed (%s), using %s", err, fallback)
             return fallback
         address = response.get("data")
-        _LOGGER.debug("WS discovery returned %r", address)
+        _LOGGER.debug("WS discovery returned %r", self._text(address))
         if not isinstance(address, str) or not address.startswith(("http://", "https://", "ws://", "wss://")):
             return fallback
         return address.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
@@ -120,7 +121,7 @@ class WebSocketMonitor:
             socket = await self._cloud._session.ws_connect(
                 url, headers={"User-Agent": USER_AGENT}, heartbeat=20
             )
-        _LOGGER.debug("WS connected to %s", url)
+        _LOGGER.debug("WS connected to %s", self._text(url))
         try:
             if not await self._login(socket):
                 self._set_status(STATUS_LOGIN_FAILED)
@@ -146,7 +147,7 @@ class WebSocketMonitor:
                 except TimeoutError:
                     continue
                 if message.type != aiohttp.WSMsgType.TEXT:
-                    _LOGGER.debug("WS << %s %r (close code %s)", message.type.name, message.data, socket.close_code)
+                    _LOGGER.debug("WS << %s %r (close code %s)", message.type.name, self._text(message.data), socket.close_code)
                     if message.type in (aiohttp.WSMsgType.BINARY, aiohttp.WSMsgType.PING, aiohttp.WSMsgType.PONG):
                         continue
                     return True
@@ -162,10 +163,10 @@ class WebSocketMonitor:
                 while True:
                     message = await socket.receive()
                     if message.type != aiohttp.WSMsgType.TEXT:
-                        _LOGGER.debug("WS << %s %r during login", message.type.name, message.data)
+                        _LOGGER.debug("WS << %s %r during login", message.type.name, self._text(message.data))
                         return False
-                    _LOGGER.debug("WS << %s", message.data)
                     payload = _json(message.data)
+                    _LOGGER.debug("WS << %s", self._shown(message.data, payload))
                     if payload is not None and payload.get("action") == ACTION_LOGIN:
                         break
             code = str(payload.get("code"))
@@ -178,20 +179,31 @@ class WebSocketMonitor:
         return False
 
     async def _send(self, socket: aiohttp.ClientWebSocketResponse, obj: dict[str, Any]) -> None:
-        shown = json.loads(json.dumps(obj))
-        if isinstance(shown.get("data"), dict) and "token" in shown["data"]:
-            shown["data"]["token"] = "<redacted>"
-        _LOGGER.debug("WS >> %s", json.dumps(shown, ensure_ascii=False))
+        _LOGGER.debug("WS >> %s", self._shown("", obj))
         await socket.send_json(obj)
+
+    # ---- identifiers never reach the log ----
+
+    def _secrets(self) -> tuple[str | None, ...]:
+        return self._device_sn, self._vehicle_id, self._cloud.token if self._cloud else None
+
+    def _text(self, value: Any) -> str:
+        return redact_text(value, *self._secrets())
+
+    def _shown(self, text: str, payload: dict[str, Any] | None) -> str:
+        """A frame as it appears in the log."""
+        if payload is None:
+            return self._text(text)
+        return json.dumps(redact_json(payload, *self._secrets()), ensure_ascii=False)
 
     # ---- incoming frames ----
 
     def _frame(self, text: str) -> None:
         payload = _json(text)
         if payload is None:
-            _LOGGER.debug("WS << (non-JSON) %s", text)
+            _LOGGER.debug("WS << (non-JSON) %s", self._text(text))
             return
-        _LOGGER.debug("WS << %s", text)
+        _LOGGER.debug("WS << %s", self._shown(text, payload))
         action = payload.get("action")
         if action == ACTION_KEEPALIVE:
             self._keepalive_deadline = None
@@ -202,15 +214,15 @@ class WebSocketMonitor:
             return
         data = payload.get("data")
         if action == ACTION_STATUS and isinstance(data, str):
-            _LOGGER.debug("WS action:6 %s %s", _origin(payload.get("msg")), self._diff(data))
+            _LOGGER.debug("WS action:6 %s %s", self._text(_origin(payload.get("msg"))), self._diff(data))
             self._last_blob = data
             # The reply to our own action:6 is the cloud's cached blob, which can be older than a
             # BLE read with the same odometer; only a push is the car's current state.
             if payload.get("msg") == MSG_PUSH:
                 try:
                     self._on_status(data)
-                except Exception:  # a bad frame must not end the session
-                    _LOGGER.warning("WebSocket status could not be applied", exc_info=True)
+                except Exception as err:  # a bad frame must not end the session
+                    _LOGGER.warning("WebSocket status could not be applied\n%s", redact_traceback(err))
 
     def _diff(self, blob: str) -> str:
         try:

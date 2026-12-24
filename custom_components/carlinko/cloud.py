@@ -8,7 +8,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import itertools
 import json
+import logging
 import time
 from typing import Any
 
@@ -24,6 +26,12 @@ from .const import (
     SIGN_KEY,
     USER_AGENT,
 )
+from .redact import describe_response, redact_text
+
+_LOGGER = logging.getLogger(__name__)
+
+# Tells the cars apart in the log without naming them.
+_LOG_IDS = itertools.count(1)
 
 
 class CarLinkoAuthError(Exception):
@@ -91,6 +99,7 @@ class CloudTransport:
         self._region = region
         self._time_zone = time_zone
         self.token: str | None = None
+        self._log_id = next(_LOG_IDS)
 
     @property
     def api_base(self) -> str:
@@ -120,23 +129,23 @@ class CloudTransport:
             ) as resp:
                 text = await resp.text()
         except aiohttp.ClientError as err:
-            raise CarLinkoConnectionError(str(err)) from err
+            raise CarLinkoConnectionError(redact_text(err)) from err
         except TimeoutError as err:
             raise CarLinkoConnectionError(f"no response from {self.api_base}/user/login in time") from err
         try:
             data = json.loads(text)
         except json.JSONDecodeError as err:
-            raise CarLinkoConnectionError(f"non-JSON response from {self.api_base}: {text[:200]!r}") from err
+            raise CarLinkoConnectionError(f"non-JSON response from {self.api_base} ({len(text)} chars)") from err
 
         code = str(data.get("code"))
         if code == "10012":
-            raise CarLinkoAccountNotFoundError(data.get("msg") or f"login failed: {data}")
+            raise CarLinkoAccountNotFoundError(data.get("msg") or f"login failed: {describe_response(data)}")
         if code != "0000":
-            raise CarLinkoAuthError(data.get("msg") or f"login failed: {data}")
+            raise CarLinkoAuthError(data.get("msg") or f"login failed: {describe_response(data)}")
         payload = data.get("data")
         token = payload if isinstance(payload, str) else (payload or {}).get("token")
         if not token:
-            raise CarLinkoAuthError(f"login ok but no token in response: {data}")
+            raise CarLinkoAuthError(f"login ok but no token in response: {describe_response(data)}")
         self.token = token
         return token
 
@@ -145,26 +154,28 @@ class CloudTransport:
         if not self.token:
             await self.login()
         headers = _headers_for({}, token=self.token)
+        # The rest of the path can carry the serial number.
+        endpoint = "/".join(path.split("/")[:3])
         try:
             async with self._session.get(
                 f"{self.api_base}{path}", headers=headers, timeout=aiohttp.ClientTimeout(total=20)
             ) as resp:
                 text = await resp.text()
         except aiohttp.ClientError as err:
-            raise CarLinkoConnectionError(str(err)) from err
+            raise CarLinkoConnectionError(redact_text(err)) from err
         except TimeoutError as err:
-            raise CarLinkoConnectionError(f"no response from {self.api_base}{path} in time") from err
+            raise CarLinkoConnectionError(f"no response from {self.api_base}{endpoint} in time") from err
         try:
             data = json.loads(text)
         except json.JSONDecodeError as err:
-            raise CarLinkoConnectionError(f"non-JSON response from {self.api_base}{path}: {text[:200]!r}") from err
+            raise CarLinkoConnectionError(f"non-JSON response from {self.api_base}{endpoint} ({len(text)} chars)") from err
 
         code = str(data.get("code"))
         if code == CODE_TOKEN_EXPIRED and not _retried:
             await self.login()
             return await self.signed_get(path, _retried=True)
         if code != "0000":
-            raise CarLinkoConnectionError(data.get("msg") or f"request to {path} failed: {data}")
+            raise CarLinkoConnectionError(data.get("msg") or f"request to {endpoint} failed: {describe_response(data)}")
         return data
 
     async def _remote_control(
@@ -178,10 +189,13 @@ class CloudTransport:
         if not self.token:
             await self.login()
         body = {"vehicleId": vehicle_id, "deviceSn": device_sn, "data": data_hex, "timeOut": timeout}
+        # Encrypted payloads carry the VIN and userId, so only the plain read opcodes are logged.
+        label = data_hex if len(data_hex) == 2 else "control"
 
         async def _post(token: str) -> dict[str, Any]:
             headers = _headers_for(body, token=token)
             headers["content-type"] = "application/json"
+            start = time.monotonic()
             try:
                 async with self._session.post(
                     f"{self.api_base}/user/vehicle/remoteControl",
@@ -191,13 +205,20 @@ class CloudTransport:
                 ) as resp:
                     text = await resp.text()
             except aiohttp.ClientError as err:
-                raise CarLinkoConnectionError(str(err)) from err
+                self._log_exchange(label, start, type(err).__name__)
+                raise CarLinkoConnectionError(redact_text(err)) from err
             except TimeoutError as err:
+                self._log_exchange(label, start, "timeout")
                 raise CarLinkoTimeoutError("no response from remoteControl in time") from err
             try:
-                return json.loads(text)
+                reply = json.loads(text)
             except json.JSONDecodeError as err:
-                raise CarLinkoConnectionError(f"non-JSON response from remoteControl: {text[:200]!r}") from err
+                self._log_exchange(label, start, "non-JSON response")
+                raise CarLinkoConnectionError(f"non-JSON response from remoteControl ({len(text)} chars)") from err
+            car_reply = _reply_hex(reply)
+            size = f"{len(car_reply) // 2} bytes" if car_reply else "none"
+            self._log_exchange(label, start, f"{describe_response(reply)} car reply={size}")
+            return reply
 
         resp = await _post(self.token)
         # Only resend after an expired token: any other rejection may mean the car already got it.
@@ -207,8 +228,13 @@ class CloudTransport:
         if code in CODES_DEVICE_OFFLINE:
             raise CarLinkoDeviceOfflineError(resp.get("msg") or f"device offline (code {code})")
         if code != "0000":
-            raise CarLinkoCommandError(resp.get("msg") or f"remoteControl command rejected: {resp}")
+            raise CarLinkoCommandError(f"remoteControl rejected: {describe_response(resp)}")
         return resp
+
+    def _log_exchange(self, label: str, start: float, outcome: str) -> None:
+        _LOGGER.debug(
+            "remoteControl [car %s] %s: %s (%.1f s)", self._log_id, label, outcome, time.monotonic() - start
+        )
 
     async def post_remote_control(
         self, vehicle_id: str, device_sn: str, payload_hex: str, timeout: int = CONTROL_ACK_TIMEOUT
