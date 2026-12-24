@@ -199,7 +199,7 @@ class SendControlOutcome(unittest.TestCase):
         self.connect_error = None
 
         @asynccontextmanager
-        async def fake_connect(_hass, _address, _sn):
+        async def fake_connect(_hass, _address, _sn, _budget):
             if self.connect_error:
                 raise self.connect_error
             yield self.session

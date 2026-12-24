@@ -104,6 +104,10 @@ def is_query_reply(opcode: int, body: bytes, crc_ok: bool) -> bool:
 _CONNECT_TIMEOUT = 20.0
 # Total time for every connect attempt together; the retries otherwise run past a minute.
 _CONNECT_BUDGET = 45.0
+# Shorter limit for a control the cloud can take over, so a weak signal doesn't hold it up.
+FALLBACK_CONNECT_BUDGET = 15.0
+# After a control fails to connect, the next ones go straight to the cloud for this long.
+CONNECT_FAILURE_PAUSE = 60.0
 # Home Assistant keeps a device as connectable for minutes after its last advertisement, so a car
 # that drove off is still offered. An advertisement older than this means the car is out of range.
 _ADVERTISEMENT_MAX_AGE = 60.0
@@ -121,6 +125,10 @@ class CarLinkoBleError(Exception):
 
 class CarLinkoBleUnavailable(CarLinkoBleError):
     """The car could not be reached over BLE: out of range, no scanner, or busy with another client."""
+
+
+class CarLinkoBleConnectFailed(CarLinkoBleUnavailable):
+    """The car looked in range but the connection could not be opened."""
 
 
 class CarLinkoControlRejected(Exception):
@@ -343,7 +351,9 @@ def async_in_range(hass: HomeAssistant, address: str) -> bool:
 
 
 @asynccontextmanager
-async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIterator[_Session]:
+async def _connect(
+    hass: HomeAssistant, address: str, device_sn: str, connect_budget: float = _CONNECT_BUDGET
+) -> AsyncIterator[_Session]:
     """Open a short-lived connection, yield a ready session, and always disconnect afterwards.
 
     The car accepts only one BLE client, so we connect, work and disconnect quickly, leaving it
@@ -361,7 +371,7 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
     )
 
     try:
-        async with asyncio.timeout(_CONNECT_BUDGET):
+        async with asyncio.timeout(connect_budget):
             client = await establish_connection(
                 BleakClientWithServiceCache,
                 info.device,
@@ -369,9 +379,9 @@ async def _connect(hass: HomeAssistant, address: str, device_sn: str) -> AsyncIt
                 timeout=_CONNECT_TIMEOUT,
             )
     except TimeoutError as err:
-        raise CarLinkoBleUnavailable(f"connection timed out after {_CONNECT_BUDGET:.0f}s") from err
+        raise CarLinkoBleConnectFailed(f"connection timed out after {connect_budget:.0f}s") from err
     except Exception as err:
-        raise CarLinkoBleUnavailable(f"connection failed: {redact_text(err, address)}") from err
+        raise CarLinkoBleConnectFailed(f"connection failed: {redact_text(err, address)}") from err
 
     session = _Session(client)
     try:
@@ -415,6 +425,7 @@ async def async_send_control(
     user_id: str | int,
     opcode: str,
     get_remaining: Callable[[], Awaitable[int | None]] | None = None,
+    connect_budget: float = _CONNECT_BUDGET,
 ) -> str | None:
     """One sporadic control: connect, send, enrol if needed, read result, close.
 
@@ -428,7 +439,7 @@ async def async_send_control(
 
     sent = False
     try:
-        async with _connect(hass, address, device_sn) as session:
+        async with _connect(hass, address, device_sn, connect_budget) as session:
             control = encrypt_control(opcode, vin, user_id)
             sent = True
             code = await session.send_control(control)

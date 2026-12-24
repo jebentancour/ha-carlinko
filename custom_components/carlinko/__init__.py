@@ -1,7 +1,9 @@
 """The CarLinko integration (Jaecoo / Omoda / Chery EVs on the CarLinko cloud, with optional BLE)."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -12,7 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import ble
 from .api import CarLinkoClient
-from .ble import CarLinkoBleUnavailable
+from .ble import CarLinkoBleConnectFailed, CarLinkoBleUnavailable
 from .cloud import CarLinkoConnectionError
 from .const import (
     CONF_BLE_ADDRESS,
@@ -34,6 +36,7 @@ from .const import (
     DOMAIN,
     SETUP_OFFLINE,
     TRANSPORT_BLE,
+    TRANSPORT_BLE_CLOUD,
     TRANSPORT_CLOUD,
 )
 from .coordinator import CarLinkoCoordinator
@@ -103,7 +106,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         client.set_control_identity(vin, user_id)
 
     if transport_mode != TRANSPORT_CLOUD:
-        await _setup_ble_transport(hass, entry, client, vin, user_id, telemetry_only)
+        await _setup_ble_transport(
+            hass, entry, client, vin, user_id, telemetry_only,
+            cloud_fallback=transport_mode == TRANSPORT_BLE_CLOUD,
+        )
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
     coordinator.telemetry_only = telemetry_only
@@ -206,6 +212,7 @@ async def _setup_ble_transport(
     vin: str | None,
     user_id: str | None,
     telemetry_only: bool = False,
+    cloud_fallback: bool = False,
 ) -> None:
     """Resolve the BLE address and wire the BLE transport onto the client."""
     device_sn = entry.data[CONF_DEVICE_SN]
@@ -237,13 +244,29 @@ async def _setup_ble_transport(
         # Authorization seconds left, fetched only if the car refuses with 0x44 (enrol needed).
         return await client.auth_remaining(vehicle_id)
 
+    control_lock = asyncio.Lock()
+    pause = {"until": 0.0}
+
     async def _ble_send(opcode: str) -> str | None:
         addr = _resolve_address()
         if not addr:
             raise CarLinkoBleUnavailable("car not discovered over BLE")
         if not (vin and user_id):
             raise CarLinkoBleUnavailable("BLE control unavailable: missing VIN/userId")
-        return await ble.async_send_control(hass, addr, device_sn, vin, user_id, opcode, _get_remaining)
+        if not cloud_fallback:
+            return await ble.async_send_control(hass, addr, device_sn, vin, user_id, opcode, _get_remaining)
+        # One at a time, so a control that was waiting sees the pause left by the one before it.
+        async with control_lock:
+            if time.monotonic() < pause["until"]:
+                raise CarLinkoBleUnavailable("paused after a failed connection")
+            try:
+                return await ble.async_send_control(
+                    hass, addr, device_sn, vin, user_id, opcode, _get_remaining,
+                    connect_budget=ble.FALLBACK_CONNECT_BUDGET,
+                )
+            except CarLinkoBleConnectFailed:
+                pause["until"] = time.monotonic() + ble.CONNECT_FAILURE_PAUSE
+                raise
 
     client.set_ble_transport(None if telemetry_only else _ble_send, _ble_read)
 

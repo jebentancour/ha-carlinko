@@ -163,7 +163,9 @@ absent.
 - **Enable it** in **Configure → Transport** (see above). No extra setup: the car is found by
   its advertised name, and the details needed for local control are fetched automatically.
 - **Commands** use BLE when the car is in range; in *Bluetooth and cloud* they fall back to the
-  cloud when it isn't, while *Bluetooth only* has no cloud fallback.
+  cloud when it isn't, while *Bluetooth only* has no cloud fallback. If the car seems in range but
+  doesn't connect within 15 seconds, the command goes over the cloud, and so do the commands of
+  the next minute.
 - **Telemetry** works the same way: in *Bluetooth and cloud* each poll reads over BLE first and
   asks the cloud only when BLE can't answer, so the car is never queried twice. The sensors never
   jump backwards.
