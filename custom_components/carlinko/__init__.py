@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from weakref import WeakValueDictionary
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -15,7 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from . import ble
 from .api import CarLinkoClient
 from .ble import CarLinkoBleConnectFailed, CarLinkoBleUnavailable
-from .cloud import CarLinkoConnectionError
+from .cloud import AccountSession, CarLinkoConnectionError
 from .const import (
     CONF_BLE_ADDRESS,
     CONF_CONTROL_CONFIG,
@@ -44,6 +45,8 @@ from .models import get_model
 from .ws_monitor import WEBSOCKET_SENSOR_KEYS, WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
+
+_ACCOUNTS = f"{DOMAIN}_accounts"
 
 TELEMETRY_PLATFORMS = [
     Platform.SENSOR,
@@ -76,6 +79,16 @@ def _platforms(entry: ConfigEntry) -> list[Platform]:
     return TELEMETRY_PLATFORMS + CONTROL_PLATFORMS
 
 
+def _account_session(hass: HomeAssistant, entry: ConfigEntry) -> AccountSession:
+    """The session shared by the entries of one account, so their logins don't sign each other out."""
+    accounts = hass.data.setdefault(_ACCOUNTS, WeakValueDictionary())
+    key = (entry.data.get(CONF_REGION, DEFAULT_REGION), entry.data.get(CONF_EMAIL, "").strip().lower())
+    account = accounts.get(key)
+    if account is None:
+        account = accounts[key] = AccountSession()
+    return account
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     offline = _offline(entry)
@@ -92,6 +105,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         transport_mode=transport_mode,
         device_sn=entry.data[CONF_DEVICE_SN],
         telemetry_only=telemetry_only,
+        account=None if offline else _account_session(hass, entry),
     )
     if offline:
         client.set_fixed_control_config(get_model(entry.data.get(CONF_MODEL)).control_config)

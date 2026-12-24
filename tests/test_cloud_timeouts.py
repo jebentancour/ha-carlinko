@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import pathlib
@@ -102,6 +103,67 @@ class CloudTimeouts(unittest.IsolatedAsyncioTestCase):
         client = _client(TimeoutError())
         client.set_control_config_fallback("{}")
         self.assertIsNotNone(await client.get_vehicle_control_config("1"))
+
+
+class _Server:
+    """A CarLinko server that keeps only the token of the latest login."""
+
+    def __init__(self) -> None:
+        self.logins = 0
+
+    def post(self, url, headers, **_kwargs):
+        return _Exchange(self, url, headers.get("token"))
+
+    get = post
+
+
+class _Exchange:
+    def __init__(self, server, url, token) -> None:
+        self._server, self._url, self._token = server, url, token
+
+    async def __aenter__(self):
+        await asyncio.sleep(0)
+        if self._url.endswith("/user/login"):
+            self._server.logins += 1
+            self._reply = {"code": "0000", "data": f"token-{self._server.logins}"}
+        elif self._token == f"token-{self._server.logins}":
+            self._reply = {"code": "0000", "data": "SN__230002"}
+        else:
+            self._reply = {"code": "9997", "msg": "expired"}
+        await asyncio.sleep(0)
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        return None
+
+    async def text(self) -> str:
+        return json.dumps(self._reply)
+
+
+class SharedAccount(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.server = _Server()
+        account = cloud.AccountSession()
+        self.cars = [
+            cloud.CloudTransport(self.server, "a@b.c", "pw", "sam", "UTC", account) for _ in range(2)
+        ]
+
+    async def _poll_both(self) -> None:
+        replies = await asyncio.gather(*(car.query("1", "SN", "23") for car in self.cars))
+        self.assertEqual(replies, ["230002", "230002"])
+
+    async def test_two_cars_log_in_once(self):
+        for _ in range(3):
+            await self._poll_both()
+        self.assertEqual(self.server.logins, 1)
+
+    async def test_an_expired_token_is_renewed_once(self):
+        await self._poll_both()
+        self.server.logins += 1  # the account logged in somewhere else
+        await self._poll_both()
+        self.assertEqual(self.server.logins, 3)
+        await asyncio.gather(*(car.signed_get("/user/vehicle") for car in self.cars))
+        self.assertEqual(self.server.logins, 3)
 
 
 class RemoteControlLog(unittest.IsolatedAsyncioTestCase):

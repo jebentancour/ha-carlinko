@@ -5,6 +5,7 @@ are decoded elsewhere; this module only signs requests, authenticates and moves 
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -82,6 +83,17 @@ def _headers_for(params: dict[str, Any], token: str | None = None) -> dict[str, 
     return h
 
 
+class AccountSession:
+    """The login of one CarLinko account, shared by every car on it.
+
+    CarLinko keeps one session per account: each login signs the previous one out.
+    """
+
+    def __init__(self) -> None:
+        self.token: str | None = None
+        self.lock = asyncio.Lock()
+
+
 class CloudTransport:
     """Signed access to a single CarLinko account's REST API."""
 
@@ -92,18 +104,34 @@ class CloudTransport:
         password: str,
         region: str,
         time_zone: str,
+        account: AccountSession | None = None,
     ) -> None:
         self._session = session
         self._email = email
         self._password = password
         self._region = region
         self._time_zone = time_zone
-        self.token: str | None = None
+        self._account = account or AccountSession()
         self._log_id = next(_LOG_IDS)
 
     @property
     def api_base(self) -> str:
         return f"https://cqr-api-{self._region}.hzhjcl.com"
+
+    @property
+    def token(self) -> str | None:
+        return self._account.token
+
+    @token.setter
+    def token(self, value: str | None) -> None:
+        self._account.token = value
+
+    async def valid_token(self, expired: str | None = None) -> str:
+        """The account's token, logging in only if there is none or it is still the ``expired`` one."""
+        async with self._account.lock:
+            if self.token and self.token != expired:
+                return self.token
+            return await self.login()
 
     async def login(self) -> str:
         """Log in with the stored account, return + cache the new session token."""
@@ -150,10 +178,9 @@ class CloudTransport:
         return token
 
     async def signed_get(self, path: str, _retried: bool = False) -> dict[str, Any]:
-        """GET a token-authed endpoint; re-logs in and retries once if the token has expired."""
-        if not self.token:
-            await self.login()
-        headers = _headers_for({}, token=self.token)
+        """GET a token-authed endpoint; renews the token and retries once if it has expired."""
+        token = self.token or await self.valid_token()
+        headers = _headers_for({}, token=token)
         # The rest of the path can carry the serial number.
         endpoint = "/".join(path.split("/")[:3])
         try:
@@ -172,7 +199,7 @@ class CloudTransport:
 
         code = str(data.get("code"))
         if code == CODE_TOKEN_EXPIRED and not _retried:
-            await self.login()
+            await self.valid_token(expired=token)
             return await self.signed_get(path, _retried=True)
         if code != "0000":
             raise CarLinkoConnectionError(data.get("msg") or f"request to {endpoint} failed: {describe_response(data)}")
@@ -186,8 +213,7 @@ class CloudTransport:
         The same payload travels identically over BLE and the cloud; the cloud echoes the car's reply
         in the response ``data`` field (``deviceSn__<hex>``). Raises on an offline or rejected result.
         """
-        if not self.token:
-            await self.login()
+        token = self.token or await self.valid_token()
         body = {"vehicleId": vehicle_id, "deviceSn": device_sn, "data": data_hex, "timeOut": timeout}
         # Encrypted payloads carry the VIN and userId, so only the plain read opcodes are logged.
         label = data_hex if len(data_hex) == 2 else "control"
@@ -220,10 +246,10 @@ class CloudTransport:
             self._log_exchange(label, start, f"{describe_response(reply)} car reply={size}")
             return reply
 
-        resp = await _post(self.token)
+        resp = await _post(token)
         # Only resend after an expired token: any other rejection may mean the car already got it.
         if str(resp.get("code")) == CODE_TOKEN_EXPIRED:
-            resp = await _post(await self.login())
+            resp = await _post(await self.valid_token(expired=token))
         code = str(resp.get("code"))
         if code in CODES_DEVICE_OFFLINE:
             raise CarLinkoDeviceOfflineError(resp.get("msg") or f"device offline (code {code})")

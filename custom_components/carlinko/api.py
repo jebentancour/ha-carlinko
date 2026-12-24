@@ -43,6 +43,7 @@ from .capabilities import (
     parse_vehicle_control_config,
 )
 from .cloud import (
+    AccountSession,
     CarLinkoAuthError,
     CarLinkoConnectionError,
     CarLinkoDeviceOfflineError,
@@ -116,8 +117,9 @@ class CarLinkoClient:
         telemetry_only: bool = False,
         ble_send: Callable[[str], Awaitable[str | None]] | None = None,
         ble_read: Callable[[], Awaitable[tuple[str, str | None, str | None] | None]] | None = None,
+        account: AccountSession | None = None,
     ) -> None:
-        self._cloud = CloudTransport(session, email, password, region, time_zone)
+        self._cloud = CloudTransport(session, email, password, region, time_zone, account)
         self._transport_mode = transport_mode
         self._device_sn = device_sn
         self._telemetry_only = telemetry_only
