@@ -20,6 +20,7 @@ import aiohttp
 from .const import (
     APP_LOGIN_BODY,
     APP_VERSION,
+    CODE_NO_REPLY,
     CODE_TOKEN_EXPIRED,
     CODES_DEVICE_OFFLINE,
     CONTROL_ACK_TIMEOUT,
@@ -49,6 +50,10 @@ class CarLinkoConnectionError(Exception):
 
 class CarLinkoTimeoutError(CarLinkoConnectionError):
     """``/remoteControl`` gave no response in time; the car may have received the payload."""
+
+
+class CarLinkoNoReplyError(CarLinkoTimeoutError):
+    """The cloud stopped waiting for the car (code 50006); a control may still have run."""
 
 
 class CarLinkoDeviceOfflineError(CarLinkoConnectionError):
@@ -253,6 +258,8 @@ class CloudTransport:
         code = str(resp.get("code"))
         if code in CODES_DEVICE_OFFLINE:
             raise CarLinkoDeviceOfflineError(resp.get("msg") or f"device offline (code {code})")
+        if code == CODE_NO_REPLY:
+            raise CarLinkoNoReplyError(f"no reply from the car: {describe_response(resp)}")
         if code != "0000":
             raise CarLinkoCommandError(f"remoteControl rejected: {describe_response(resp)}")
         return resp

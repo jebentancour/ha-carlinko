@@ -99,6 +99,14 @@ class CloudTimeouts(unittest.IsolatedAsyncioTestCase):
         client = _client(TimeoutError(), transport_mode="ble_cloud", ble_read=AsyncMock(return_value=None))
         self.assertIsNone(await client._cloud_state_candidate("1"))
 
+    async def test_read_the_car_did_not_answer_is_offline(self):
+        client = _client({"code": "50006", "msg": "控车失败"})
+        self.assertIsNone(await client._cloud_state_candidate("1"))
+
+    async def test_read_rejected_with_another_code_still_fails(self):
+        with self.assertRaises(cloud.CarLinkoCommandError):
+            await _client({"code": "50001", "msg": "控车失败"})._cloud_state_candidate("1")
+
     async def test_vehicle_config_uses_the_saved_copy(self):
         client = _client(TimeoutError())
         client.set_control_config_fallback("{}")
@@ -213,6 +221,9 @@ class ControlTimeouts(unittest.IsolatedAsyncioTestCase):
 
     async def test_control_without_response_is_unconfirmed(self):
         self.assertEqual(await self._error_key(_client(TimeoutError())), "no_reply")
+
+    async def test_control_the_car_did_not_answer_is_unconfirmed(self):
+        self.assertEqual(await self._error_key(_client({"code": "50006", "msg": "控车失败"})), "no_reply")
 
     async def test_login_timeout_means_the_control_was_not_sent(self):
         self.assertEqual(await self._error_key(_client(TimeoutError(), token=None)), "command_failed")

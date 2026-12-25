@@ -47,6 +47,7 @@ from .cloud import (
     CarLinkoAuthError,
     CarLinkoConnectionError,
     CarLinkoDeviceOfflineError,
+    CarLinkoNoReplyError,
     CarLinkoTimeoutError,
     CloudTransport,
 )
@@ -440,10 +441,10 @@ class CarLinkoClient:
                 return self._decode_candidate(r23, None, None, "cloud")
             r24 = await self._cloud.query(vehicle_id, self._device_sn, "24")
             r77 = await self._cloud.query(vehicle_id, self._device_sn, "77")
-        except CarLinkoDeviceOfflineError:
-            # The T-box has no cellular link: no state, but not a failure — the coordinator keeps
-            # the last-known values and flags the car offline.
-            _LOGGER.debug("Cloud telemetry: device offline")
+        except (CarLinkoDeviceOfflineError, CarLinkoNoReplyError) as err:
+            # The T-box has no cellular link or did not answer: no state, but not a failure — the
+            # coordinator keeps the last-known values and flags the car offline.
+            _LOGGER.debug("Cloud telemetry: device offline (%s)", err)
             return None
         except CarLinkoConnectionError as err:
             if self._ble_read is not None:
