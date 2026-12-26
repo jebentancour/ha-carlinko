@@ -350,7 +350,8 @@ async def _connect(
 ) -> AsyncIterator[_Session]:
     """Open a short-lived connection, yield a ready session, and always disconnect afterwards.
 
-    Keep sessions short to reduce contention with other Bluetooth clients.
+    The car accepts only one BLE client, so we connect, work and disconnect quickly, leaving it
+    free for other clients between polls.
     """
     info, age = _last_advertisement(hass, address)
     if info is None:

@@ -251,8 +251,8 @@ unlocking the car for a minute, are no longer missed.
 - Without the WebSocket, the car is read once per poll interval, whether over the cloud or
   Bluetooth, so a drive is recorded as one data point per interval rather than a continuous
   stream. The WebSocket fixes this, with the security trade-off described above.
-- Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and other
-  Bluetooth clients such as the official app may compete for access.
+- Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and the car
+  accepts a single BLE client at a time — if the official app is connected, Home Assistant waits.
 - There's no per-window control (see above).
 - Only one active session per CarLinko account (see the setup tip).
 
