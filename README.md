@@ -165,7 +165,10 @@ absent.
 - **Commands** use BLE when the car is in range; in *Bluetooth and cloud* they fall back to the
   cloud when it isn't, while *Bluetooth only* has no cloud fallback. If the car seems in range but
   doesn't connect within 15 seconds, the command goes over the cloud, and so do the commands of
-  the next minute.
+  the next minute. Queued controls take priority over telemetry once the current BLE
+  session finishes. In *Bluetooth and cloud*, a command that waits five seconds for
+  the session goes over HTTPS without starting the one-minute pause. *Bluetooth only*
+  waits its turn and keeps the 45-second connection budget.
 - **Telemetry** works the same way: in *Bluetooth and cloud* each poll reads over BLE first and
   asks the cloud only when BLE can't answer, so the car is never queried twice. The sensors never
   jump backwards.

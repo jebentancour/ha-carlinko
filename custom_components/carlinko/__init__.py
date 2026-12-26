@@ -4,7 +4,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from weakref import WeakValueDictionary
 
 from homeassistant.components import bluetooth
@@ -47,6 +48,7 @@ from .presence import VehiclePresence
 from .ws_monitor import WEBSOCKET_SENSOR_KEYS, WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
+_CONTROL_LOCK_TIMEOUT = 5.0
 
 _ACCOUNTS = f"{DOMAIN}_accounts"
 
@@ -251,6 +253,38 @@ async def _setup_ble_transport(
     """Resolve the BLE address and wire the BLE transport onto the client."""
     client = coordinator.client
     session_lock = asyncio.Lock()
+    waiting_controls = 0
+    reads_allowed = asyncio.Event()
+    reads_allowed.set()
+
+    @asynccontextmanager
+    async def _session(*, control: bool) -> AsyncIterator[None]:
+        nonlocal waiting_controls
+        if control:
+            waiting_controls += 1
+            reads_allowed.clear()
+            try:
+                # Bound only lock acquisition. Never time out an in-flight command here.
+                async with asyncio.timeout(_CONTROL_LOCK_TIMEOUT if cloud_fallback else None):
+                    await session_lock.acquire()
+            except TimeoutError as err:
+                raise CarLinkoBleUnavailable("BLE session busy") from err
+            finally:
+                waiting_controls -= 1
+                if not waiting_controls:
+                    reads_allowed.set()
+        else:
+            # A control may have queued while this read was waiting for the lock.
+            while True:
+                await reads_allowed.wait()
+                await session_lock.acquire()
+                if not waiting_controls:
+                    break
+                session_lock.release()
+        try:
+            yield
+        finally:
+            session_lock.release()
 
     def _connected() -> None:
         if coordinator.presence:
@@ -281,7 +315,7 @@ async def _setup_ble_transport(
         addr = _resolve_address()
         if not addr:
             return None
-        async with session_lock:
+        async with _session(control=False):
             try:
                 replies = await ble.async_read_telemetry(hass, addr, device_sn, on_connected=_connected)
                 if replies and replies[2] and coordinator.presence:
@@ -304,7 +338,7 @@ async def _setup_ble_transport(
             raise CarLinkoBleUnavailable("car not discovered over BLE")
         if not (vin and user_id):
             raise CarLinkoBleUnavailable("BLE control unavailable: missing VIN/userId")
-        async with session_lock:
+        async with _session(control=True):
             if cloud_fallback and time.monotonic() < pause["until"]:
                 raise CarLinkoBleUnavailable("paused after a failed connection")
             try:
