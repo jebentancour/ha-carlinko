@@ -165,7 +165,10 @@ absent.
 - **Commands** use BLE when the car is in range; in *Bluetooth and cloud* they fall back to the
   cloud when it isn't, while *Bluetooth only* has no cloud fallback. If the car seems in range but
   doesn't connect within 15 seconds, the command goes over the cloud, and so do the commands of
-  the next minute.
+  the next minute. Queued controls take priority over telemetry once the current BLE
+  session finishes. In *Bluetooth and cloud*, a command that waits five seconds for
+  the session goes over HTTPS without starting the one-minute pause. *Bluetooth only*
+  waits its turn and keeps the 45-second connection budget.
 - **Telemetry** works the same way: in *Bluetooth and cloud* each poll reads over BLE first and
   asks the cloud only when BLE can't answer, so the car is never queried twice. The sensors never
   jump backwards.
@@ -176,10 +179,27 @@ absent.
   is accepted only if its odometer is at least the last one seen. So a stale cloud reply (for
   example after you drive out of Bluetooth range) is ignored instead of snapping the battery
   and other sensors back to an old value.
-- **Entities:** a *Data Source* diagnostic sensor shows where the current state came from
-  (*Cloud*, *WebSocket* or *Bluetooth*), and an *At Home* presence sensor is on while
-  the car is in BLE range. The car counts as out of range once it hasn't advertised for a
-  minute, so after you drive off the next poll goes straight to the cloud.
+- **At Home** tracks proximity to Home Assistant's Bluetooth adapters and proxies.
+  The integration listens for connectable advertisements and checks Home Assistant's
+  local advertisement cache every 15 seconds, including while waiting to discover the
+  address. It uses the original observation time. These checks make no vehicle requests.
+  *Data Source* and *Last Reading* reflect telemetry only.
+- **Arrival and departure:** a return from Away requests a telemetry refresh. Returns
+  within 60 seconds of the previous arrival request are deferred while the car stays
+  home. After 60 seconds or three learned advertisement intervals (whichever is longer)
+  without evidence of proximity, the sensor switches to Away. In *Bluetooth and cloud*
+  this requests one direct HTTPS read so a departure can be detected between scheduled
+  polls. *Bluetooth only* stays local. *Cloud only* has no presence monitor.
+- **Reception gaps:** a successful BLE read or acknowledged command renews presence.
+  An established session can delay expiry by up to 30 seconds beyond the usual timeout.
+  A quiet registered proxy keeps an Away vehicle Away. If all connectable scanners
+  disconnect, presence becomes unavailable. After recovery a fresh
+  advertisement restores Home, or a full observation window leads to Away without a
+  departure read. Older Home Assistant versions expose only registered scanner counts,
+  so some outages can go undetected.
+- **Limitations:** a sleeping vehicle can stop advertising while parked at home.
+  Intermittent reception can also produce a departure read. An advertisement does
+  not guarantee that a connection will succeed.
 - **Requirements:** a working Bluetooth adapter or ESPHome Bluetooth proxy within range of
   where the car is parked, and the Home Assistant **Bluetooth** integration set up.
 

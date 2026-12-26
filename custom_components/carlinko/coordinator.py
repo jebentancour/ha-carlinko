@@ -14,12 +14,10 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import CarLinkoClient
-from .ble import async_in_range
 from .blob import decode_control_config, odometer_gate
 from .cloud import CarLinkoAuthError, CarLinkoConnectionError
 from .const import (
     CONF_ADAPTIVE_POLLING,
-    CONF_BLE_ADDRESS,
     CONF_MAX_POLL_INTERVAL,
     CONF_MIN_POLL_INTERVAL,
     CONF_SCAN_INTERVAL,
@@ -30,6 +28,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
 )
 from .polling import AdaptivePolling
+from .presence import VehiclePresence
 from .ws_monitor import WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,7 +40,10 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: CarLinkoClient) -> None:
         self.client = client
         self.vehicle_id = entry.data[CONF_VEHICLE_ID]
-        self._ble_address: str | None = entry.data.get(CONF_BLE_ADDRESS)
+        self.presence: VehiclePresence | None = None
+        self._poll_lock = asyncio.Lock()
+        self._presence_pending: tuple[float, bool] | None = None
+        self._presence_worker_running = False
         # Highest odometer accepted so far: our rudimentary freshness clock (it only ever grows).
         self._last_odometer: int | None = None
         # When the last reading with a real odometer was accepted (monotonic seconds).
@@ -52,7 +54,6 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.platforms: list[str] = []
         self.telemetry_only = False
         interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-        self._poll_lock = asyncio.Lock()
         self.polling: AdaptivePolling | None = None
         if entry.options.get(CONF_ADAPTIVE_POLLING, False):
             self.polling = AdaptivePolling(
@@ -68,17 +69,45 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=interval),
         )
 
-    def _ble_present(self) -> bool:
-        """Whether the car is currently in BLE range (i.e. 'home'). False if no BLE address known."""
-        if not self._ble_address:
-            return False
-        return async_in_range(self.hass, self._ble_address)
+    async def async_request_presence_refresh(self, departure: bool = False) -> None:
+        """Coalesce transitions while allowing a new transition during a read."""
+        if self._presence_pending is None or self._presence_pending[1] != departure:
+            self._presence_pending = (time.monotonic(), departure)
+        if self._presence_worker_running:
+            return
+        self._presence_worker_running = True
+        try:
+            while self._presence_pending is not None:
+                if self._poll_lock.locked():
+                    async with self._poll_lock:
+                        pass
+                self._discard_stale_presence_request()
+                if self._presence_pending is not None:
+                    # Pushes cancel HA's debounced requests. Use the coordinator's
+                    # immediate refresh for this already coalesced, entry-owned task.
+                    request = self._presence_pending
+                    await self.async_refresh()
+                    if self._presence_pending is request:
+                        break  # A coordinator shutting down can decline a refresh.
+        finally:
+            self._presence_worker_running = False
+
+    def _discard_stale_presence_request(self) -> None:
+        if self._presence_pending is None or self.presence is None:
+            return
+        _, departure = self._presence_pending
+        expected_home = not departure
+        if self.presence.is_home is not expected_home:
+            _LOGGER.debug("Skipping queued refresh after BLE presence changed")
+            self._presence_pending = None
 
     async def _async_update_data(self) -> dict[str, Any]:
-        if not self.polling:
-            return await self._async_poll()
-        # A push can reschedule HA while a slow BLE read is still in progress.
         async with self._poll_lock:
+            self._discard_stale_presence_request()
+            request = self._presence_pending
+            self._presence_pending = None
+            if request and request[1]:
+                self.client.set_departure_read(request[0])
             return await self._async_poll()
 
     async def _async_poll(self) -> dict[str, Any]:
@@ -90,8 +119,6 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.polling:
                 self.update_interval = timedelta(seconds=self.polling.failed())
             raise UpdateFailed(f"Could not reach CarLinko: {err}") from err
-
-        ble_present = self._ble_present()
 
         if not isinstance(state, dict):
             if self.polling:
@@ -106,13 +133,24 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(f"Could not reach CarLinko: {err}") from err
             previous.update(decode_control_config(control_config))
             previous["online"] = False
-            previous["ble_present"] = ble_present
             return previous
 
-        accepted = self._accept(state, ble_present)
+        accepted = self._accept(state)
         # Only a requested read counts as a failed attempt when the gate holds it.
         if self.polling and accepted is not state:
             self.update_interval = timedelta(seconds=self.polling.failed())
+        pending = self._presence_pending
+        if accepted is not state or pending is None:
+            return accepted
+        # Only a live read can satisfy an arrival queued during this poll.
+        requested_at, departure = pending
+        if (not departure and self.client.live_ble_read) or (
+            departure
+            and state.get("source") == "cloud"
+            and self.client.fallback_started_at is not None
+            and self.client.fallback_started_at >= requested_at
+        ):
+            self._presence_pending = None
         return accepted
 
     @callback
@@ -121,11 +159,11 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state = self.client.decode_push(blob)
         if state is None or self.data is None:
             return
-        accepted = self._accept(state, self._ble_present())
+        accepted = self._accept(state)
         if accepted is state:
             self.async_set_updated_data(accepted)
 
-    def _accept(self, state: dict[str, Any], ble_present: bool) -> dict[str, Any]:
+    def _accept(self, state: dict[str, Any]) -> dict[str, Any]:
         """The new state if its odometer passes the freshness gate, otherwise the last values held."""
         odometer = state.get("odometer_km")
         now = time.monotonic()
@@ -144,7 +182,6 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             held = dict(self.data) if self.data else {}
             held["online"] = True
-            held["ble_present"] = ble_present
             return held
 
         if last_odometer:
@@ -152,7 +189,6 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_odometer = last_odometer
         state["online"] = True
         state["data_source"] = state.get("source")
-        state["ble_present"] = ble_present
         state["last_reading"] = dt_util.utcnow()
         if self.polling:
             self.update_interval = timedelta(seconds=self.polling.accepted(state, now))

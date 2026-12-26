@@ -170,13 +170,17 @@ class _CarLinkoBinaryBase(CoordinatorEntity[CarLinkoCoordinator], BinarySensorEn
 
     @property
     def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._entry.data[CONF_VEHICLE_ID])},
-            name=self._entry.data[CONF_VEHICLE_PLATE],
-            manufacturer=self._entry.data[CONF_VEHICLE_BRAND],
-            model=self._entry.data[CONF_VEHICLE_MODEL],
-            serial_number=self._entry.data[CONF_DEVICE_SN],
-        )
+        return _vehicle_device_info(self._entry)
+
+
+def _vehicle_device_info(entry: ConfigEntry) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, entry.data[CONF_VEHICLE_ID])},
+        name=entry.data[CONF_VEHICLE_PLATE],
+        manufacturer=entry.data[CONF_VEHICLE_BRAND],
+        model=entry.data[CONF_VEHICLE_MODEL],
+        serial_number=entry.data[CONF_DEVICE_SN],
+    )
 
 
 class CarLinkoOnlineSensor(_CarLinkoBinaryBase):
@@ -195,21 +199,30 @@ class CarLinkoOnlineSensor(_CarLinkoBinaryBase):
         return bool(self.coordinator.data.get("online"))
 
 
-class CarLinkoPresenceSensor(_CarLinkoBinaryBase):
-    """On when the car is in BLE range (i.e. home)."""
+class CarLinkoPresenceSensor(BinarySensorEntity):
+    """Report vehicle proximity independently of the telemetry coordinator."""
 
     _attr_translation_key = "at_home"
     _attr_device_class = BinarySensorDeviceClass.PRESENCE
+    _attr_has_entity_name = True
+    _attr_should_poll = False
 
     def __init__(self, coordinator: CarLinkoCoordinator, entry: ConfigEntry) -> None:
-        super().__init__(coordinator, entry)
+        self._presence = coordinator.presence
+        self._attr_device_info = _vehicle_device_info(entry)
         self._attr_unique_id = f"{entry.data[CONF_VEHICLE_ID]}_at_home"
+
+    async def async_added_to_hass(self) -> None:
+        if self._presence is not None:
+            self.async_on_remove(self._presence.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def available(self) -> bool:
+        return self.is_on is not None
 
     @property
     def is_on(self) -> bool | None:
-        if not self.coordinator.data:
-            return None
-        return bool(self.coordinator.data.get("ble_present"))
+        return self._presence.is_home if self._presence else None
 
 
 class CarLinkoBinarySensor(_CarLinkoBinaryBase):

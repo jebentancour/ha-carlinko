@@ -344,12 +344,6 @@ def _in_range(hass: HomeAssistant, address: str, age: float) -> bool:
     return age <= advertisement_max_age(bluetooth.async_get_learned_advertising_interval(hass, address))
 
 
-def async_in_range(hass: HomeAssistant, address: str) -> bool:
-    """Whether the car advertised recently enough to be in BLE range."""
-    _info, age = _last_advertisement(hass, address)
-    return age is not None and _in_range(hass, address, age)
-
-
 @asynccontextmanager
 async def _connect(
     hass: HomeAssistant, address: str, device_sn: str, connect_budget: float = _CONNECT_BUDGET
@@ -395,7 +389,8 @@ async def _connect(
 
 
 async def async_read_telemetry(
-    hass: HomeAssistant, address: str, device_sn: str
+    hass: HomeAssistant, address: str, device_sn: str,
+    on_connected: Callable[[], None] | None = None,
 ) -> tuple[str, str | None, str | None] | None:
     """One telemetry read: connect, run ``0x23`` -> ``0x24`` -> ``0x77``, disconnect.
 
@@ -407,6 +402,8 @@ async def async_read_telemetry(
 
     try:
         async with _connect(hass, address, device_sn) as session:
+            if on_connected:
+                on_connected()
             r23, _ = await session.query(CMD_FW_LOCATION)
             if r23.hex() != FW_LOCATION_APP_MODE:
                 return r23.hex(), None, None
@@ -426,6 +423,7 @@ async def async_send_control(
     opcode: str,
     get_remaining: Callable[[], Awaitable[int | None]] | None = None,
     connect_budget: float = _CONNECT_BUDGET,
+    on_connected: Callable[[], None] | None = None,
 ) -> str | None:
     """One sporadic control: connect, send, enrol if needed, read result, close.
 
@@ -440,6 +438,8 @@ async def async_send_control(
     sent = False
     try:
         async with _connect(hass, address, device_sn, connect_budget) as session:
+            if on_connected:
+                on_connected()
             control = encrypt_control(opcode, vin, user_id)
             sent = True
             code = await session.send_control(control)
