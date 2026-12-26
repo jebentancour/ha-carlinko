@@ -143,13 +143,12 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if accepted is not state or pending is None:
             return accepted
         # Only a live read can satisfy an arrival queued during this poll.
-        if not pending[1] and self.client.live_ble_read:
-            self._presence_pending = None
-        elif (
-            pending[1]
+        requested_at, departure = pending
+        if (not departure and self.client.live_ble_read) or (
+            departure
             and state.get("source") == "cloud"
             and self.client.fallback_started_at is not None
-            and self.client.fallback_started_at >= pending[0]
+            and self.client.fallback_started_at >= requested_at
         ):
             self._presence_pending = None
         return accepted
