@@ -359,6 +359,25 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
                 client._ble_state_candidate.assert_not_awaited()
                 client._cloud_state_candidate.assert_not_awaited()
 
+    async def test_live_ble_read_satisfies_arrival_during_poll(self):
+        coordinator, client = self.combined_coordinator()
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_ble(_):
+            started.set()
+            await finish.wait()
+            return reading()
+
+        client._ble_state_candidate.side_effect = slow_ble
+        active = asyncio.create_task(coordinator.async_refresh())
+        await asyncio.wait_for(started.wait(), 1)
+        arrival = asyncio.create_task(coordinator.async_request_presence_refresh())
+        await asyncio.sleep(0)
+        finish.set()
+        await asyncio.wait_for(asyncio.gather(active, arrival), 2)
+        client._ble_state_candidate.assert_awaited_once()
+        client._cloud_state_candidate.assert_not_awaited()
+
     async def test_return_during_departure_read_survives_websocket_push(self):
         coordinator, client = self.combined_coordinator()
         await coordinator.async_refresh()

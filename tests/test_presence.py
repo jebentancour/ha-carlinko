@@ -149,6 +149,92 @@ class TestPresence(unittest.TestCase):
             self.assertIs(self.monitor.is_home, True)
             self.refresh.assert_called_once_with()
 
+    def test_only_car_proxy_goes_quiet_after_departure(self):
+        proxy = SimpleNamespace(source="one", connectable=True, scanning=True)
+        self.cached = SimpleNamespace(time=99, connectable=True, source="one")
+        with patch.object(
+            presence.bluetooth, "async_current_scanners", return_value=[proxy]
+        ):
+            self.monitor.async_start()
+            self.tick(159)
+            self.assertIs(self.monitor.is_home, False)
+            proxy.scanning = False
+            self.tick(191)
+            self.assertIs(self.monitor.is_home, False)
+            self.refresh.assert_not_called()
+            proxy.scanning = True
+            self.now = 300
+            self.receive(source="one")
+            self.receive(source="one")
+            self.assertTrue(self.monitor.is_home)
+            self.refresh.assert_called_once()
+
+    def test_quiet_proxies_disconnect_then_return(self):
+        one = SimpleNamespace(source="one", connectable=True, scanning=True)
+        two = SimpleNamespace(source="two", connectable=True, scanning=False)
+        with patch.object(
+            presence.bluetooth, "async_current_scanners", return_value=[one, two]
+        ) as scanners:
+            self.monitor.async_start()
+            scanners.return_value = [two]
+            self.tick(115)
+            self.assertIs(self.monitor.is_home, False)
+            scanners.return_value = []
+            self.tick(130)
+            self.assertIsNone(self.monitor.is_home)
+            scanners.return_value = [one]
+            self.now = 140
+            self.receive(timestamp=125, source="one")
+            self.assertIsNone(self.monitor.is_home)
+            self.receive(source="one")
+            self.assertTrue(self.monitor.is_home)
+            self.refresh.assert_called_once()
+
+    def test_home_recovery_and_learned_timeout(self):
+        self.learned = 40
+        proxy = SimpleNamespace(source="one", connectable=True, scanning=True)
+        self.cached = SimpleNamespace(time=99, connectable=True, source="one")
+        departure = Mock()
+        self.monitor._on_departure = departure
+        with patch.object(
+            presence.bluetooth, "async_current_scanners", return_value=[proxy]
+        ) as scanners:
+            self.monitor.async_start()
+            scanners.return_value = []
+            self.tick(115)
+            self.assertIsNone(self.monitor.is_home)
+            scanners.return_value = [proxy]
+            self.now = 130
+            self.receive(source="one")
+            self.tick(249)
+            self.assertTrue(self.monitor.is_home)
+            self.refresh.assert_not_called()
+            departure.assert_not_called()
+            self.tick(250)
+            self.assertIs(self.monitor.is_home, False)
+            departure.assert_called_once()
+
+    def test_ble_exchange_satisfies_arrival_while_scanner_unavailable(self):
+        self.monitor.async_start()
+        self.scanners = 0
+        self.tick(115)
+        self.monitor.async_ble_success()
+        self.scanners = 1
+        self.now = 120
+        self.receive()
+        self.assertTrue(self.monitor.is_home)
+        self.refresh.assert_not_called()
+
+    def test_legacy_count_only_recovery_after_away(self):
+        self.monitor.async_start()
+        self.scanners = 0
+        self.tick(115)
+        self.assertIsNone(self.monitor.is_home)
+        self.scanners = 1
+        self.now = 120
+        self.receive()
+        self.refresh.assert_called_once()
+
     def test_scanner_swap_and_connection_pause(self):
         departure = Mock()
         monitor = presence.VehiclePresence(

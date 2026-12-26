@@ -47,6 +47,7 @@ class VehiclePresence:
         self._started = False
         self._observe_until = 0.0
         self._connected = False
+        self._last_confirmed: bool | None = None
         self.is_home: bool | None = None
 
     @callback
@@ -57,6 +58,7 @@ class VehiclePresence:
         self._started = True
         self._ignore_before = bluetooth.MONOTONIC_TIME()
         self.is_home = None
+        self._last_confirmed = None
         self._scanner_count = None
         self._scanner_sources = None
         self._observe_until = 0.0
@@ -130,6 +132,8 @@ class VehiclePresence:
             return
         _LOGGER.debug("BLE presence changed from %s to %s", self.is_home, value)
         departed = self.is_home is True and value is False
+        if value is not None:
+            self._last_confirmed = value
         self.is_home = value
         if not value:
             self._arrival_due = None
@@ -147,6 +151,8 @@ class VehiclePresence:
     def async_ble_success(self, address: str | None = None) -> None:
         """A successful local exchange proves proximity and already read the car."""
         self._ble_seen = bluetooth.MONOTONIC_TIME()
+        # A completed exchange already satisfies a return, even during scanner recovery.
+        self._last_confirmed = True
         if not self._address and address:
             self._address = address.upper()
             if self._started:
@@ -171,13 +177,15 @@ class VehiclePresence:
 
     def _scanners_available(self) -> bool:
         sources = None
+        registered = False
         if current_scanners := getattr(bluetooth, "async_current_scanners", None):
-            sources = {
-                scanner.source
-                for scanner in current_scanners(self._hass)
-                if scanner.connectable
-                and (scanner.scanning or getattr(scanner, "connecting_count", 0))
-            }
+            sources = set()
+            for scanner in current_scanners(self._hass):
+                if not scanner.connectable:
+                    continue
+                registered = True
+                if scanner.scanning or getattr(scanner, "connecting_count", 0):
+                    sources.add(scanner.source)
             count = len(sources)
         else:
             count = bluetooth.async_scanner_count(self._hass, connectable=True)
@@ -191,7 +199,13 @@ class VehiclePresence:
             ) or (self._last_source is not None and self._last_source not in sources)
         else:
             coverage_lost = previous is not None and count < previous
-        if count != previous or sources != previous_sources:
+        # A quiet proxy can disappear entirely without changing the active count.
+        keep_away = registered and self.is_home is False
+        if (
+            count != previous
+            or sources != previous_sources
+            or (not count and not registered and self.is_home is False)
+        ):
             now = bluetooth.MONOTONIC_TIME()
             _LOGGER.debug("Available connectable Bluetooth scanners: %d", count)
             if not count or coverage_lost:
@@ -202,7 +216,8 @@ class VehiclePresence:
                     self._ignore_before = now
                 elif last_seen is not None:
                     self._ignore_before = max(self._ignore_before, last_seen)
-                self._async_set_home(None)
+                if not keep_away:
+                    self._async_set_home(None)
             if count and (previous == 0 or coverage_lost):
                 self._observe_until = now + self._max_age()
         return count > 0
@@ -273,7 +288,7 @@ class VehiclePresence:
         ):
             return
 
-        was_away = self.is_home is False
+        was_away = self._last_confirmed is False
         self._last_seen = info.time
         self._last_source = source
         self._async_set_home(True)

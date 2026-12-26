@@ -122,6 +122,7 @@ class CarLinkoClient:
     ) -> None:
         self._cloud = CloudTransport(session, email, password, region, time_zone, account)
         self._transport_mode = transport_mode
+        self.live_ble_read = False
         self._departure_read: float | None = None
         self.fallback_started_at: float | None = None
         self._device_sn = device_sn
@@ -522,6 +523,7 @@ class CarLinkoClient:
         ``cloud`` reads cloud only and ``ble`` BLE only. ``ble_cloud`` reads BLE first and asks the
         cloud only when BLE gave no usable state, so each cycle makes a single read.
         """
+        self.live_ble_read = False
         departure = self._departure_read
         self._departure_read = None
         self.fallback_started_at = None
@@ -543,6 +545,7 @@ class CarLinkoClient:
         if mode != TRANSPORT_CLOUD:
             state = await self._ble_state_candidate(vehicle_id)
             if isinstance(state, dict):
+                self.live_ble_read = True
                 return state
             rejected |= state is PollResult.REJECTED
             if mode == TRANSPORT_BLE:

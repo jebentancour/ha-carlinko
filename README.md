@@ -189,7 +189,8 @@ absent.
   polls. *Bluetooth only* stays local. *Cloud only* has no presence monitor.
 - **Reception gaps:** a successful BLE read or acknowledged command renews presence.
   An established session can delay expiry by up to 30 seconds beyond the usual timeout.
-  When scanner loss is detected, presence becomes unavailable. After recovery a fresh
+  A quiet registered proxy keeps an Away vehicle Away. If all connectable scanners
+  disconnect, presence becomes unavailable. After recovery a fresh
   advertisement restores Home, or a full observation window leads to Away without a
   departure read. Older Home Assistant versions expose only registered scanner counts,
   so some outages can go undetected.
