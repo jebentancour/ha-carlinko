@@ -71,6 +71,9 @@ DEFAULT_WEBSOCKET = False
 # Cloud response codes that mean the T-box has no cellular link (BLE may still reach it).
 CODES_DEVICE_OFFLINE: frozenset[str] = frozenset({"50043", "50008"})
 
+# The cloud delivered the payload but the car sent nothing back within the request's `timeOut`.
+CODE_NO_REPLY = "50006"
+
 # Request-signing key shared by every CarLinko account.
 SIGN_KEY = b"mYj3fzMpn77bir66"
 

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import pathlib
@@ -98,10 +99,79 @@ class CloudTimeouts(unittest.IsolatedAsyncioTestCase):
         client = _client(TimeoutError(), transport_mode="ble_cloud", ble_read=AsyncMock(return_value=None))
         self.assertIsNone(await client._cloud_state_candidate("1"))
 
+    async def test_read_the_car_did_not_answer_is_offline(self):
+        client = _client({"code": "50006", "msg": "控车失败"})
+        self.assertIsNone(await client._cloud_state_candidate("1"))
+
+    async def test_read_rejected_with_another_code_still_fails(self):
+        with self.assertRaises(cloud.CarLinkoCommandError):
+            await _client({"code": "50001", "msg": "控车失败"})._cloud_state_candidate("1")
+
     async def test_vehicle_config_uses_the_saved_copy(self):
         client = _client(TimeoutError())
         client.set_control_config_fallback("{}")
         self.assertIsNotNone(await client.get_vehicle_control_config("1"))
+
+
+class _Server:
+    """A CarLinko server that keeps only the token of the latest login."""
+
+    def __init__(self) -> None:
+        self.logins = 0
+
+    def post(self, url, headers, **_kwargs):
+        return _Exchange(self, url, headers.get("token"))
+
+    get = post
+
+
+class _Exchange:
+    def __init__(self, server, url, token) -> None:
+        self._server, self._url, self._token = server, url, token
+
+    async def __aenter__(self):
+        await asyncio.sleep(0)
+        if self._url.endswith("/user/login"):
+            self._server.logins += 1
+            self._reply = {"code": "0000", "data": f"token-{self._server.logins}"}
+        elif self._token == f"token-{self._server.logins}":
+            self._reply = {"code": "0000", "data": "SN__230002"}
+        else:
+            self._reply = {"code": "9997", "msg": "expired"}
+        await asyncio.sleep(0)
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        return None
+
+    async def text(self) -> str:
+        return json.dumps(self._reply)
+
+
+class SharedAccount(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.server = _Server()
+        account = cloud.AccountSession()
+        self.cars = [
+            cloud.CloudTransport(self.server, "a@b.c", "pw", "sam", "UTC", account) for _ in range(2)
+        ]
+
+    async def _poll_both(self) -> None:
+        replies = await asyncio.gather(*(car.query("1", "SN", "23") for car in self.cars))
+        self.assertEqual(replies, ["230002", "230002"])
+
+    async def test_two_cars_log_in_once(self):
+        for _ in range(3):
+            await self._poll_both()
+        self.assertEqual(self.server.logins, 1)
+
+    async def test_an_expired_token_is_renewed_once(self):
+        await self._poll_both()
+        self.server.logins += 1  # the account logged in somewhere else
+        await self._poll_both()
+        self.assertEqual(self.server.logins, 3)
+        await asyncio.gather(*(car.signed_get("/user/vehicle") for car in self.cars))
+        self.assertEqual(self.server.logins, 3)
 
 
 class RemoteControlLog(unittest.IsolatedAsyncioTestCase):
@@ -151,6 +221,9 @@ class ControlTimeouts(unittest.IsolatedAsyncioTestCase):
 
     async def test_control_without_response_is_unconfirmed(self):
         self.assertEqual(await self._error_key(_client(TimeoutError())), "no_reply")
+
+    async def test_control_the_car_did_not_answer_is_unconfirmed(self):
+        self.assertEqual(await self._error_key(_client({"code": "50006", "msg": "控车失败"})), "no_reply")
 
     async def test_login_timeout_means_the_control_was_not_sent(self):
         self.assertEqual(await self._error_key(_client(TimeoutError(), token=None)), "command_failed")

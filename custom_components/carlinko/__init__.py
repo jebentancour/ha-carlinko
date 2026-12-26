@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
+from weakref import WeakValueDictionary
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
@@ -14,8 +16,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import ble
 from .api import CarLinkoClient
-from .ble import CarLinkoBleUnavailable
-from .cloud import CarLinkoConnectionError
+from .ble import CarLinkoBleConnectFailed, CarLinkoBleUnavailable
+from .cloud import AccountSession, CarLinkoConnectionError
 from .const import (
     CONF_BLE_ADDRESS,
     CONF_CONTROL_CONFIG,
@@ -45,6 +47,8 @@ from .presence import VehiclePresence
 from .ws_monitor import WEBSOCKET_SENSOR_KEYS, WebSocketMonitor
 
 _LOGGER = logging.getLogger(__name__)
+
+_ACCOUNTS = f"{DOMAIN}_accounts"
 
 TELEMETRY_PLATFORMS = [
     Platform.SENSOR,
@@ -77,6 +81,16 @@ def _platforms(entry: ConfigEntry) -> list[Platform]:
     return TELEMETRY_PLATFORMS + CONTROL_PLATFORMS
 
 
+def _account_session(hass: HomeAssistant, entry: ConfigEntry) -> AccountSession:
+    """The session shared by the entries of one account, so their logins don't sign each other out."""
+    accounts = hass.data.setdefault(_ACCOUNTS, WeakValueDictionary())
+    key = (entry.data.get(CONF_REGION, DEFAULT_REGION), entry.data.get(CONF_EMAIL, "").strip().lower())
+    account = accounts.get(key)
+    if account is None:
+        account = accounts[key] = AccountSession()
+    return account
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     offline = _offline(entry)
@@ -93,6 +107,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         transport_mode=transport_mode,
         device_sn=entry.data[CONF_DEVICE_SN],
         telemetry_only=telemetry_only,
+        account=None if offline else _account_session(hass, entry),
     )
     if offline:
         client.set_fixed_control_config(get_model(entry.data.get(CONF_MODEL)).control_config)
@@ -108,7 +123,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = CarLinkoCoordinator(hass, entry, client)
     if transport_mode != TRANSPORT_CLOUD:
-        resolve_address = await _setup_ble_transport(hass, entry, coordinator, vin, user_id, telemetry_only)
+        resolve_address = await _setup_ble_transport(
+            hass, entry, coordinator, vin, user_id, telemetry_only,
+            cloud_fallback=transport_mode == TRANSPORT_BLE_CLOUD,
+        )
 
         def request_presence_refresh(departure: bool = False) -> None:
             entry.async_create_background_task(
@@ -228,6 +246,7 @@ async def _setup_ble_transport(
     vin: str | None,
     user_id: str | None,
     telemetry_only: bool = False,
+    cloud_fallback: bool = False,
 ) -> Callable[[], str | None]:
     """Resolve the BLE address and wire the BLE transport onto the client."""
     client = coordinator.client
@@ -277,6 +296,8 @@ async def _setup_ble_transport(
         # Authorization seconds left, fetched only if the car refuses with 0x44 (enrol needed).
         return await client.auth_remaining(vehicle_id)
 
+    pause = {"until": 0.0}
+
     async def _ble_send(opcode: str) -> str | None:
         addr = _resolve_address()
         if not addr:
@@ -284,13 +305,21 @@ async def _setup_ble_transport(
         if not (vin and user_id):
             raise CarLinkoBleUnavailable("BLE control unavailable: missing VIN/userId")
         async with session_lock:
+            if cloud_fallback and time.monotonic() < pause["until"]:
+                raise CarLinkoBleUnavailable("paused after a failed connection")
             try:
+                budget = {"connect_budget": ble.FALLBACK_CONNECT_BUDGET} if cloud_fallback else {}
                 result = await ble.async_send_control(
-                    hass, addr, device_sn, vin, user_id, opcode, _get_remaining, on_connected=_connected
+                    hass, addr, device_sn, vin, user_id, opcode, _get_remaining,
+                    on_connected=_connected, **budget,
                 )
                 if coordinator.presence:
                     coordinator.presence.async_ble_success(addr)
                 return result
+            except CarLinkoBleConnectFailed:
+                if cloud_fallback:
+                    pause["until"] = time.monotonic() + ble.CONNECT_FAILURE_PAUSE
+                raise
             finally:
                 _disconnected()
 

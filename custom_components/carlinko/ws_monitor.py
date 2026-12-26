@@ -157,7 +157,7 @@ class WebSocketMonitor:
 
     async def _login(self, socket: aiohttp.ClientWebSocketResponse) -> bool:
         for attempt in range(2):
-            token = self._cloud.token or await self._cloud.login()
+            token = self._cloud.token or await self._cloud.valid_token()
             await self._send(socket, {"action": ACTION_LOGIN, "data": {"token": token, "vehicleId": self._vehicle_id}})
             async with asyncio.timeout(_LOGIN_TIMEOUT):
                 while True:
@@ -173,7 +173,7 @@ class WebSocketMonitor:
             if code == "0000":
                 return True
             if code == CODE_TOKEN_EXPIRED and attempt == 0:
-                await self._cloud.login()
+                await self._cloud.valid_token(expired=token)
                 continue
             return False
         return False
