@@ -268,6 +268,39 @@ sends the session token in plain text, and it is off by default. There is no thi
 backend, no analytics and no telemetry sent anywhere else. Use this integration only with your
 own account and car.
 
+## Debug logging
+
+**Enable debug logging** on the integration's page logs what the integration does plus every message
+it exchanges, one line each, whatever the channel. Bluetooth, API and WebSocket messages come from
+the logger `custom_components.carlinko.traffic`:
+
+```
+#ble3 CONNECT  car=**REDACTED**
+#ble3 HA->CAR  n=7 77
+#ble3 CAR->HA  n=79 7700000000…
+#ble3 DISCONNECT  up_bytes=7 down_bytes=79
+#api8 HA->CLOUD  n=93 POST /user/vehicle/remoteControl data=77
+#api8 CLOUD->HA  n=231 200 code=0000 msg=成功 data=7700000000…
+#ws1 CLOUD->HA  n=213 {"action": 6, "code": "0000", "data": "7700000000…", "msg": "来新消息了"}
+```
+
+`n` is the size in bytes, and the number after the channel identifies the connection (Bluetooth,
+WebSocket) or the request (API). Identifiers are hidden, so these logs can be attached to an issue.
+
+To see the messages complete — raw Bluetooth bytes with header and CRC, full request and response
+bodies — set that logger itself to debug:
+
+```yaml
+logger:
+  logs:
+    custom_components.carlinko: debug
+    custom_components.carlinko.traffic: debug
+```
+
+> **Warning:** complete messages include your email, the VIN, serial number, user ID and SIM
+> identifiers, and controls whose encryption can be undone. Only the password and the session token
+> stay hidden. Don't share those logs.
+
 ## AI disclaimer
 
 This integration was written largely with the help of AI coding tools, under my supervision

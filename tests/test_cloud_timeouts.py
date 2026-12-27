@@ -52,6 +52,8 @@ with patch.dict(
 class _Request:
     """One HTTP exchange: raises the reply if it is an exception, otherwise returns it as JSON."""
 
+    status = 200
+
     def __init__(self, reply) -> None:
         self._reply = reply
 
@@ -126,6 +128,8 @@ class _Server:
 
 
 class _Exchange:
+    status = 200
+
     def __init__(self, server, url, token) -> None:
         self._server, self._url, self._token = server, url, token
 

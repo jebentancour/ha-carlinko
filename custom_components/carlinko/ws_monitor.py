@@ -14,7 +14,8 @@ import aiohttp
 
 from .cloud import CarLinkoConnectionError, CloudTransport
 from .const import CODE_TOKEN_EXPIRED, USER_AGENT
-from .redact import redact_json, redact_text, redact_traceback
+from .redact import hide_credentials, redact_json, redact_text, redact_traceback
+from .traffic import WEBSOCKET, Traffic
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ class WebSocketMonitor:
         self._listeners: list[Callable[[], None]] = []
         self._keepalive_deadline: float | None = None
         self._last_blob: str | None = None
+        self._traffic = Traffic(WEBSOCKET)
 
         self.status = STATUS_DISCONNECTED
         self.cellular_signal: int | None = None
@@ -117,11 +119,24 @@ class WebSocketMonitor:
         """Run one connection; True if it got past login."""
         self._set_status(STATUS_CONNECTING)
         url = await self._endpoint()
-        async with asyncio.timeout(15):
-            socket = await self._cloud._session.ws_connect(
-                url, headers={"User-Agent": USER_AGENT}, heartbeat=20
+        self._traffic = traffic = Traffic(WEBSOCKET)
+
+        def upstream(complete: bool) -> str:
+            return f"upstream={url if complete else self._text(url)}"
+
+        try:
+            async with asyncio.timeout(15):
+                socket = await self._cloud._session.ws_connect(
+                    url, headers={"User-Agent": USER_AGENT}, heartbeat=20
+                )
+        except Exception as err:
+            failure = f"{type(err).__name__}: {err}"
+            traffic.event(
+                "CONNECT-FAIL",
+                lambda complete: f"{upstream(complete)} err={failure if complete else self._text(failure)}",
             )
-        _LOGGER.debug("WS connected to %s", self._text(url))
+            raise
+        traffic.event("CONNECT", upstream)
         try:
             if not await self._login(socket):
                 self._set_status(STATUS_LOGIN_FAILED)
@@ -154,6 +169,7 @@ class WebSocketMonitor:
                 self._frame(message.data)
         finally:
             await socket.close()
+            traffic.closed(f"close_code={socket.close_code} ")
 
     async def _login(self, socket: aiohttp.ClientWebSocketResponse) -> bool:
         for attempt in range(2):
@@ -166,7 +182,7 @@ class WebSocketMonitor:
                         _LOGGER.debug("WS << %s %r during login", message.type.name, self._text(message.data))
                         return False
                     payload = _json(message.data)
-                    _LOGGER.debug("WS << %s", self._shown(message.data, payload))
+                    self._log_received(message.data, payload)
                     if payload is not None and payload.get("action") == ACTION_LOGIN:
                         break
             code = str(payload.get("code"))
@@ -179,10 +195,10 @@ class WebSocketMonitor:
         return False
 
     async def _send(self, socket: aiohttp.ClientWebSocketResponse, obj: dict[str, Any]) -> None:
-        _LOGGER.debug("WS >> %s", self._shown("", obj))
+        self._traffic.sent(len(json.dumps(obj)), lambda complete: self._shown("", obj, complete))
         await socket.send_json(obj)
 
-    # ---- identifiers never reach the log ----
+    # ---- identifiers only reach the log when complete traffic was asked for ----
 
     def _secrets(self) -> tuple[str | None, ...]:
         return self._device_sn, self._vehicle_id, self._cloud.token if self._cloud else None
@@ -190,20 +206,27 @@ class WebSocketMonitor:
     def _text(self, value: Any) -> str:
         return redact_text(value, *self._secrets())
 
-    def _shown(self, text: str, payload: dict[str, Any] | None) -> str:
+    def _log_received(self, text: str, payload: dict[str, Any] | None) -> None:
+        self._traffic.received(len(text.encode()), lambda complete: self._shown(text, payload, complete))
+
+    def _shown(self, text: str, payload: dict[str, Any] | None, complete: bool) -> str:
         """A frame as it appears in the log."""
+        if complete:
+            token = self._cloud.token if self._cloud else None
+            if payload is None:
+                return f"non-JSON {hide_credentials(text, token)!r}"
+            return json.dumps(hide_credentials(payload, token), ensure_ascii=False)
         if payload is None:
-            return self._text(text)
+            return f"non-JSON {self._text(text)!r}"
         return json.dumps(redact_json(payload, *self._secrets()), ensure_ascii=False)
 
     # ---- incoming frames ----
 
     def _frame(self, text: str) -> None:
         payload = _json(text)
+        self._log_received(text, payload)
         if payload is None:
-            _LOGGER.debug("WS << (non-JSON) %s", self._text(text))
             return
-        _LOGGER.debug("WS << %s", self._shown(text, payload))
         action = payload.get("action")
         if action == ACTION_KEEPALIVE:
             self._keepalive_deadline = None

@@ -22,7 +22,8 @@ from .const import (
     POST_CONTROL_DELAY,
     REPLY_TIMEOUT,
 )
-from .redact import redact_text, redact_traceback
+from .redact import REDACTED, redact_body, redact_text, redact_traceback
+from .traffic import BLE, Traffic
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -251,11 +252,18 @@ def normalize_device_name(text: str) -> str | None:
 # ---- connection layer (HA bluetooth stack + bleak) ----
 
 
+def _redacted_frames(frames: list[tuple[bytes, bool]]) -> str:
+    """Frame bodies for the log without identifiers; ``(partial)`` while a frame is still arriving."""
+    shown = [redact_body(body.hex()) + ("" if crc_ok else " (bad CRC)") for body, crc_ok in frames]
+    return " ".join(shown) or "(partial)"
+
+
 class _Session:
     """One open BLE connection: feeds notifications through :func:`parse` into a queue."""
 
-    def __init__(self, client) -> None:
+    def __init__(self, client, traffic: Traffic | None = None) -> None:
         self._client = client
+        self._traffic = traffic or Traffic(BLE)
         self._buf = bytearray()
         self._queue: asyncio.Queue[tuple[bytes, bool]] = asyncio.Queue()
 
@@ -263,6 +271,7 @@ class _Session:
         self._buf += bytes(data)
         frames, leftover = parse(bytes(self._buf))
         self._buf = bytearray(leftover)
+        self._traffic.received(len(data), lambda complete: data.hex() if complete else _redacted_frames(frames))
         for body, ok in frames:
             self._queue.put_nowait((body, ok))
 
@@ -276,6 +285,15 @@ class _Session:
                 self._queue.get_nowait()
             except asyncio.QueueEmpty:  # pragma: no cover
                 break
+
+    async def _write(self, *bodies: bytes) -> None:
+        """Write each body in its own frame, all of them in one GATT write."""
+        payload = b"".join(frame(body) for body in bodies)
+        self._traffic.sent(
+            len(payload),
+            lambda complete: payload.hex() if complete else _redacted_frames([(body, True) for body in bodies if body]),
+        )
+        await self._client.write_gatt_char(RX, payload, response=False)
 
     async def _wait_for(
         self,
@@ -299,30 +317,28 @@ class _Session:
 
     async def query(self, opcode: int, timeout: float = REPLY_TIMEOUT) -> tuple[bytes, bool]:
         self._drain()
-        await self._client.write_gatt_char(RX, frame(bytes([opcode])), response=False)
+        await self._write(bytes([opcode]))
         return await self._wait_for(
             opcode, timeout, validate=lambda body, ok: is_query_reply(opcode, body, ok)
         )
 
     async def read_status(self, timeout: float = REPLY_TIMEOUT) -> bytes:
         self._drain()
-        await self._client.write_gatt_char(RX, frame(bytes([CMD_STATUS])), response=False)
+        await self._write(bytes([CMD_STATUS]))
         body, _ok = await self._wait_for(CMD_STATUS, timeout, validate=is_status_blob)
         return body
 
     async def send_control(self, control_body: bytes, timeout: float = CONTROL_ACK_TIMEOUT) -> int | None:
         """Write a control and return the car's result code (``0x00`` = executed)."""
         self._drain()
-        payload = frame(b"") + frame(control_body)
-        await self._client.write_gatt_char(RX, payload, response=False)
+        await self._write(b"", control_body)
         # is_control_ack guarantees a good-CRC, 4-byte `74 CMD SS code`, so body[3] is the result.
         body, _ok = await self._wait_for(CMD_CONTROL, timeout, validate=is_control_ack)
         return body[3]
 
     async def activate_key(self, activate_body: bytes, timeout: float = REPLY_TIMEOUT) -> bool:
         self._drain()
-        payload = frame(b"") + frame(activate_body)
-        await self._client.write_gatt_char(RX, payload, response=False)
+        await self._write(b"", activate_body)
         # is_enrol_ack guarantees a good-CRC, 3-byte `78 01 code`; code 0x00 means enrolled.
         body, _ok = await self._wait_for(CMD_ENROL, timeout, validate=is_enrol_ack)
         return enrol_accepted(body)
@@ -364,6 +380,17 @@ async def _connect(
         establish_connection,
     )
 
+    traffic = Traffic(BLE)
+
+    def car(complete: bool) -> str:
+        return f"car={address} name={device_name_from_sn(device_sn)}" if complete else f"car={REDACTED}"
+
+    def failed(err: Exception) -> None:
+        traffic.event(
+            "CONNECT-FAIL",
+            lambda complete: f"{car(complete)} err={type(err).__name__}: {err if complete else redact_text(err, address)}",
+        )
+
     try:
         async with asyncio.timeout(connect_budget):
             client = await establish_connection(
@@ -373,11 +400,14 @@ async def _connect(
                 timeout=_CONNECT_TIMEOUT,
             )
     except TimeoutError as err:
+        failed(err)
         raise CarLinkoBleConnectFailed(f"connection timed out after {connect_budget:.0f}s") from err
     except Exception as err:
+        failed(err)
         raise CarLinkoBleConnectFailed(f"connection failed: {redact_text(err, address)}") from err
 
-    session = _Session(client)
+    traffic.event("CONNECT", car)
+    session = _Session(client, traffic)
     try:
         await session.start()
         yield session
@@ -386,6 +416,7 @@ async def _connect(
             await client.disconnect()
         except Exception as err:
             _LOGGER.debug("BLE disconnect failed\n%s", redact_traceback(err))
+        traffic.closed()
 
 
 async def async_read_telemetry(

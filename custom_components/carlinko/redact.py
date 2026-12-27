@@ -53,6 +53,38 @@ def redact_json(value: Any, *secrets: str | None) -> Any:
     return value
 
 
+def redact_body(body: str) -> str:
+    """A car message (hex, starting at its opcode), blanked unless it is known to carry no identifiers.
+
+    Encrypted controls (``66``) carry the VIN and userId, and the T-box debug log (``77 02``) the SIM's.
+    """
+    opcode = body[:2]
+    if (
+        len(body) <= 2
+        or (opcode == "23" and len(body) <= 6)
+        or opcode in ("24", "74", "78")
+        or body.startswith("7700")
+    ):
+        return body
+    return f"{opcode}{REDACTED}"
+
+
+def hide_credentials(value: Any, token: str | None = None) -> Any:
+    """A copy of decoded JSON without passwords or session tokens; everything else is kept."""
+    if isinstance(value, dict):
+        return {
+            key: REDACTED
+            if item is not None and any(word in str(key).lower() for word in ("password", "token"))
+            else hide_credentials(item, token)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [hide_credentials(item, token) for item in value]
+    if isinstance(value, str) and token:
+        return value.replace(token, REDACTED)
+    return value
+
+
 def redact_traceback(err: BaseException) -> str:
     """The full traceback of ``err`` without identifiers."""
     return redact_text("".join(traceback.format_exception(err)).rstrip())

@@ -28,12 +28,17 @@ from .const import (
     SIGN_KEY,
     USER_AGENT,
 )
-from .redact import describe_response, redact_text
+from .redact import REDACTED, describe_response, hide_credentials, redact_body, redact_text
+from .traffic import API, Traffic
 
 _LOGGER = logging.getLogger(__name__)
 
 # Tells the cars apart in the log without naming them.
 _LOG_IDS = itertools.count(1)
+
+
+_LOGIN_PATH = "/user/login"
+_REMOTE_CONTROL_PATH = "/user/vehicle/remoteControl"
 
 
 class CarLinkoAuthError(Exception):
@@ -131,6 +136,50 @@ class CloudTransport:
     def token(self, value: str | None) -> None:
         self._account.token = value
 
+    async def _exchange(
+        self, method: str, path: str, headers: dict[str, str], timeout: int, body: dict[str, Any] | None = None
+    ) -> str:
+        """Send one request and return the response text; both go to the traffic log."""
+        traffic = Traffic(API)
+        traffic.sent(
+            len(json.dumps(body)) if body is not None else 0,
+            lambda complete: self._shown_request(method, path, body, complete),
+        )
+        extra = {} if body is None else {"json": body}
+        send = self._session.get if method == "GET" else self._session.post
+        try:
+            async with send(
+                f"{self.api_base}{path}", headers=headers, timeout=aiohttp.ClientTimeout(total=timeout), **extra
+            ) as resp:
+                text = await resp.text()
+                status = resp.status
+        except BaseException as err:  # cancellation included: the log must show how each request ended
+            failure = f"{type(err).__name__}: {err}"
+            traffic.event("FAIL", lambda complete: f"err={failure if complete else redact_text(failure)}")
+            raise
+        traffic.received(len(text.encode()), lambda complete: f"{status} {self._shown_response(path, text, complete)}")
+        return text
+
+    def _shown_request(self, method: str, path: str, body: dict[str, Any] | None, complete: bool) -> str:
+        if complete:
+            shown = "" if body is None else f" {_dumps(hide_credentials(body, self.token))}"
+            return f"{method} {path}{shown}"
+        # The rest of the path can carry the serial number.
+        shown = f" data={redact_body(body['data'])}" if body and path == _REMOTE_CONTROL_PATH else ""
+        return f"{method} {'/'.join(path.split('/')[:4 if shown else 3])}{shown}"
+
+    def _shown_response(self, path: str, text: str, complete: bool) -> str:
+        try:
+            reply = json.loads(text)
+        except json.JSONDecodeError:
+            return f"non-JSON {hide_credentials(text, self.token)!r}" if complete else "non-JSON"
+        if complete:
+            if path == _LOGIN_PATH and isinstance(reply, dict) and isinstance(reply.get("data"), str):
+                reply = {**reply, "data": REDACTED}  # the new session token
+            return _dumps(hide_credentials(reply, self.token))
+        car_reply = _reply_hex(reply) if path == _REMOTE_CONTROL_PATH and isinstance(reply, dict) else None
+        return describe_response(reply) + (f" data={redact_body(car_reply)}" if car_reply else "")
+
     async def valid_token(self, expired: str | None = None) -> str:
         """The account's token, logging in only if there is none or it is still the ``expired`` one."""
         async with self._account.lock:
@@ -157,10 +206,7 @@ class CloudTransport:
             "version": APP_VERSION,
         }
         try:
-            async with self._session.post(
-                f"{self.api_base}/user/login", json=body, headers=headers, timeout=aiohttp.ClientTimeout(total=20)
-            ) as resp:
-                text = await resp.text()
+            text = await self._exchange("POST", _LOGIN_PATH, headers, 20, body)
         except aiohttp.ClientError as err:
             raise CarLinkoConnectionError(redact_text(err)) from err
         except TimeoutError as err:
@@ -189,10 +235,7 @@ class CloudTransport:
         # The rest of the path can carry the serial number.
         endpoint = "/".join(path.split("/")[:3])
         try:
-            async with self._session.get(
-                f"{self.api_base}{path}", headers=headers, timeout=aiohttp.ClientTimeout(total=20)
-            ) as resp:
-                text = await resp.text()
+            text = await self._exchange("GET", path, headers, 20)
         except aiohttp.ClientError as err:
             raise CarLinkoConnectionError(redact_text(err)) from err
         except TimeoutError as err:
@@ -228,13 +271,7 @@ class CloudTransport:
             headers["content-type"] = "application/json"
             start = time.monotonic()
             try:
-                async with self._session.post(
-                    f"{self.api_base}/user/vehicle/remoteControl",
-                    json=body,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=timeout + 8),
-                ) as resp:
-                    text = await resp.text()
+                text = await self._exchange("POST", _REMOTE_CONTROL_PATH, headers, timeout + 8, body)
             except aiohttp.ClientError as err:
                 self._log_exchange(label, start, type(err).__name__)
                 raise CarLinkoConnectionError(redact_text(err)) from err
@@ -284,6 +321,10 @@ class CloudTransport:
         prefix and returns the ``<hex>`` so it decodes byte-for-byte like a BLE reply.
         """
         return _reply_hex(await self._remote_control(vehicle_id, device_sn, opcode, timeout))
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _reply_hex(resp: dict[str, Any]) -> str | None:

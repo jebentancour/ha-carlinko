@@ -34,6 +34,7 @@ def _load(name: str):
 _load("const")
 _load("cloud")
 ws_monitor = _load("ws_monitor")
+traffic = sys.modules[f"{_PKG}.traffic"]
 
 BLOB = "77000000000000000000ff7f0514000000000029990001001602000049012f16"
 
@@ -73,7 +74,7 @@ class FrameLog(unittest.TestCase):
     def test_identifiers_are_hidden_and_the_blob_kept(self):
         monitor = ws_monitor.WebSocketMonitor(None, "sam", "987654321", "LONGSERIAL1", on_status=lambda _blob: None)
         frame = {"action": 9, "data": {"sn": "x1", "vehicleId": 5, "note": "LONGSERIAL1", "raw": f"LONGSERIAL1__{BLOB}"}}
-        with self.assertLogs(ws_monitor._LOGGER, "DEBUG") as logs:
+        with self.assertLogs(ws_monitor._LOGGER.parent, "DEBUG") as logs:
             monitor._frame(json.dumps(frame))
             monitor._frame("hello LONGSERIAL1 987654321")
             monitor._frame(_status(ws_monitor.MSG_PUSH))
