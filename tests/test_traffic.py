@@ -75,7 +75,7 @@ class Ble(_TrafficCase):
             session._on_notify(None, bytearray(reply[5:]))
 
         client.write_gatt_char = AsyncMock(side_effect=write)
-        self.assertEqual(await session.send_control(self.CONTROL), 0)
+        self.assertEqual(await session.send_control(self.CONTROL), (0, None))
         self.written = client.write_gatt_char.await_args.args[1]
         self.reply = reply
 

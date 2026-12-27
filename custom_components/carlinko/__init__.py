@@ -345,7 +345,7 @@ async def _setup_ble_transport(
                 budget = {"connect_budget": ble.FALLBACK_CONNECT_BUDGET} if cloud_fallback else {}
                 result = await ble.async_send_control(
                     hass, addr, device_sn, vin, user_id, opcode, _get_remaining,
-                    on_connected=_connected, **budget,
+                    on_connected=_connected, settle=client._settle, **budget,
                 )
                 if coordinator.presence:
                     coordinator.presence.async_ble_success(addr)

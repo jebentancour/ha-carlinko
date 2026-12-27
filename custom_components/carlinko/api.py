@@ -133,6 +133,9 @@ class CarLinkoClient:
         # Status blob a control read back right after acting (with its source + monotonic timestamp):
         # the next telemetry poll uses it instead of opening a fresh read.
         self._fresh_blob: tuple[float, str, str] | None = None
+        # A control's follow-up wait ends early when a fresh status arrives on the WebSocket.
+        self._fresh_event = asyncio.Event()
+        self._command_active = False
         # Last decoded firmware version, reused when a poll can't re-read it (e.g. the post-control blob).
         self._last_fw: str | None = None
         self._control_config: VehicleControlConfig | None = None
@@ -171,6 +174,21 @@ class CarLinkoClient:
         return str(user_id)
 
     # ---- /user/vehicle/remoteControl — actuation commands ----
+
+    def notify_external_status(self, blob: str, source: str) -> None:
+        """A status arrived out of band (a WebSocket push). During a control it ends the follow-up
+        wait and feeds the next poll so no extra read is made; outside one it is ignored here."""
+        if self._command_active:
+            self._stash_fresh_blob(blob, source)
+            self._fresh_event.set()
+
+    async def _settle(self) -> bool:
+        """Wait up to POST_CONTROL_DELAY for a WebSocket push to deliver the new state; True if one did."""
+        try:
+            await asyncio.wait_for(self._fresh_event.wait(), POST_CONTROL_DELAY)
+            return True
+        except TimeoutError:
+            return False
 
     def _stash_fresh_blob(self, blob: str | None, source: str) -> None:
         """Remember the status a control read back, so the next poll reflects it without re-reading."""
@@ -229,8 +247,10 @@ class CarLinkoClient:
             raise CarLinkoControlNoReply(f"cloud control {opcode} delivered but not confirmed by the car")
         if code != CONTROL_RESULT_OK:
             raise CarLinkoControlRejected(code)
-        _LOGGER.debug("Cloud control %s: executed; reading follow-up status", opcode)
-        await asyncio.sleep(POST_CONTROL_DELAY)
+        _LOGGER.debug("Cloud control %s: executed; waiting for follow-up status", opcode)
+        if await self._settle():  # a WebSocket push delivered the new state during the wait
+            _LOGGER.debug("Cloud control %s: fresh status arrived on the WebSocket", opcode)
+            return
         try:
             blob = await self._cloud.query(vehicle_id, device_sn, "77")
         except CarLinkoConnectionError:
@@ -252,6 +272,18 @@ class CarLinkoClient:
         """
         mode = self._transport_mode
         _LOGGER.debug("Control %s: transport mode %s", opcode, mode)
+        self._fresh_event.clear()
+        self._command_active = True
+        try:
+            await self._dispatch_command(vehicle_id, device_sn, opcode, timeout)
+        finally:
+            self._command_active = False
+
+    async def _dispatch_command(
+        self, vehicle_id: str, device_sn: str, opcode: str, timeout: int = CONTROL_ACK_TIMEOUT
+    ) -> None:
+        """Route a control to the configured transport (wrapped by _send_remote_command)."""
+        mode = self._transport_mode
 
         if mode in (TRANSPORT_BLE, TRANSPORT_BLE_CLOUD) and self._ble_send is not None:
             try:

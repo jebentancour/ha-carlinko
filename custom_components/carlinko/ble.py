@@ -328,13 +328,30 @@ class _Session:
         body, _ok = await self._wait_for(CMD_STATUS, timeout, validate=is_status_blob)
         return body
 
-    async def send_control(self, control_body: bytes, timeout: float = CONTROL_ACK_TIMEOUT) -> int | None:
-        """Write a control and return the car's result code (``0x00`` = executed)."""
+    async def send_control(self, control_body: bytes, timeout: float = CONTROL_ACK_TIMEOUT) -> tuple[int | None, bytes | None]:
+        """Write a control; return (result code, status blob the car pushed with the ack or None).
+
+        The car usually pushes a fresh 0x77 status in the same burst as the 0x74 ack; capturing it
+        here lets the caller skip the follow-up read and the settle delay.
+        """
         self._drain()
         await self._write(b"", control_body)
-        # is_control_ack guarantees a good-CRC, 4-byte `74 CMD SS code`, so body[3] is the result.
-        body, _ok = await self._wait_for(CMD_CONTROL, timeout, validate=is_control_ack)
-        return body[3]
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        status: bytes | None = None
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise CarLinkoBleUnavailable(f"no 0x74 control ack within {timeout:.0f}s")
+            try:
+                body, ok = await asyncio.wait_for(self._queue.get(), remaining)
+            except TimeoutError as err:
+                raise CarLinkoBleUnavailable(f"no 0x74 control ack within {timeout:.0f}s") from err
+            if body and body[0] == CMD_STATUS and is_status_blob(body, ok):
+                status = body  # fresh state the car volunteered alongside the ack
+            elif body and body[0] == CMD_CONTROL and is_control_ack(body, ok):
+                # is_control_ack guarantees a good-CRC, 4-byte `74 CMD SS code`, so body[3] is the result.
+                return body[3], status
 
     async def activate_key(self, activate_body: bytes, timeout: float = REPLY_TIMEOUT) -> bool:
         self._drain()
@@ -455,6 +472,7 @@ async def async_send_control(
     get_remaining: Callable[[], Awaitable[int | None]] | None = None,
     connect_budget: float = _CONNECT_BUDGET,
     on_connected: Callable[[], None] | None = None,
+    settle: Callable[[], Awaitable[bool]] | None = None,
 ) -> str | None:
     """One sporadic control: connect, send, enrol if needed, read result, close.
 
@@ -473,7 +491,7 @@ async def async_send_control(
                 on_connected()
             control = encrypt_control(opcode, vin, user_id)
             sent = True
-            code = await session.send_control(control)
+            code, status = await session.send_control(control)
             _LOGGER.debug("BLE control %s: car ack code=%s", opcode, code_hex(code))
 
             if code == CONTROL_RESULT_NOT_ENROLLED and get_remaining is not None:
@@ -482,14 +500,24 @@ async def async_send_control(
                 if remaining is not None and await session.activate_key(
                     encrypt_activate_key(vin, user_id, remaining)
                 ):
-                    code = await session.send_control(control)
+                    code, status = await session.send_control(control)
                     _LOGGER.debug("BLE control %s: car ack after enrol code=%s", opcode, code_hex(code))
 
             if code != CONTROL_RESULT_OK:
                 raise CarLinkoBleRejected(code)
 
-            _LOGGER.debug("BLE control %s: executed; reading follow-up status", opcode)
-            await asyncio.sleep(POST_CONTROL_DELAY)
+            if status is not None:
+                # The car volunteered the new state with the ack: use it, no delay, no extra read.
+                _LOGGER.debug("BLE control %s: status arrived with the ack (%d bytes)", opcode, len(status))
+                return status.hex()
+
+            _LOGGER.debug("BLE control %s: executed; waiting for follow-up status", opcode)
+            if settle is not None:
+                if await settle():  # a WebSocket push delivered the new state during the wait
+                    _LOGGER.debug("BLE control %s: fresh status arrived on the WebSocket", opcode)
+                    return None
+            else:
+                await asyncio.sleep(POST_CONTROL_DELAY)
             try:
                 blob = await session.read_status()
                 _LOGGER.debug("BLE control %s: follow-up status read (%d bytes)", opcode, len(blob))

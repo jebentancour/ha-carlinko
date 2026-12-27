@@ -134,8 +134,14 @@ class ReadStatusStream(unittest.TestCase):
 class SendControlStream(unittest.TestCase):
     def test_good_ack_returns_result_code(self):
         session, _client = _session_with(_reply(bytes.fromhex("74040000")))
-        code = asyncio.run(session.send_control(bytes.fromhex("66" + "00" * 24), timeout=1.0))
-        self.assertEqual(code, 0x00)
+        code, status = asyncio.run(session.send_control(bytes.fromhex("66" + "00" * 24), timeout=1.0))
+        self.assertEqual((code, status), (0x00, None))
+
+    def test_status_pushed_with_ack_is_captured(self):
+        # The car volunteers a 0x77 status in the same burst as the 0x74 ack: capture both.
+        session, _client = _session_with(_reply(STATUS_BYTES) + _reply(bytes.fromhex("74020000")))
+        code, status = asyncio.run(session.send_control(bytes.fromhex("66" + "00" * 24), timeout=1.0))
+        self.assertEqual((code, status), (0x00, STATUS_BYTES))
 
     def test_bad_crc_74_frame_not_taken_as_ack(self):
         # A 74-prefixed frame with a corrupt CRC must not be mistaken for the control ACK.
@@ -147,24 +153,27 @@ class SendControlStream(unittest.TestCase):
         stray = _reply(b"\x74" + bytes(26))  # 27-byte frame starting 0x74
         good = _reply(bytes.fromhex("74050044"))  # 74 CMD SS code, code=0x44
         session, _client = _session_with(stray + good)
-        code = asyncio.run(session.send_control(bytes.fromhex("66" + "00" * 24), timeout=1.0))
+        code, _status = asyncio.run(session.send_control(bytes.fromhex("66" + "00" * 24), timeout=1.0))
         self.assertEqual(code, 0x44)
 
 
 class _ScriptedSession:
     """A connected session whose control/status calls return or raise from a script."""
 
-    def __init__(self, control) -> None:
+    def __init__(self, control, status=None) -> None:
         self.control = control
+        self.status = status
         self.controls = 0
+        self.reads = 0
 
     async def send_control(self, _body):
         self.controls += 1
         if isinstance(self.control, Exception):
             raise self.control
-        return self.control
+        return self.control, self.status
 
     async def read_status(self):
+        self.reads += 1
         return STATUS_BYTES
 
 
@@ -209,8 +218,8 @@ class SendControlOutcome(unittest.TestCase):
     def tearDown(self):
         ble._connect, ble.encrypt_control, ble.POST_CONTROL_DELAY = self._saved
 
-    def _send(self):
-        return asyncio.run(ble.async_send_control(None, "addr", "sn", "VIN", "1", "740600"))
+    def _send(self, settle=None):
+        return asyncio.run(ble.async_send_control(None, "addr", "sn", "VIN", "1", "740600", settle=settle))
 
     def test_not_connected_is_unavailable(self):
         self.connect_error = ble.CarLinkoBleUnavailable("not in range")
@@ -236,6 +245,31 @@ class SendControlOutcome(unittest.TestCase):
         self.session = _ScriptedSession(0x97)
         with self.assertRaises(ble.CarLinkoBleRejected):
             self._send()
+
+    def test_status_from_ack_skips_read(self):
+        # When the ack carried the status, use it: no settle, no follow-up read.
+        self.session = _ScriptedSession(0x00, STATUS_BYTES)
+        self.assertEqual(self._send(), STATUS)
+        self.assertEqual(self.session.reads, 0)
+
+    def test_settle_ends_wait_without_read(self):
+        # A WebSocket push during the wait ends the follow-up: no explicit read.
+        self.session = _ScriptedSession(0x00, None)
+
+        async def settle():
+            return True
+
+        self.assertIsNone(self._send(settle=settle))
+        self.assertEqual(self.session.reads, 0)
+
+    def test_settle_timeout_falls_back_to_read(self):
+        self.session = _ScriptedSession(0x00, None)
+
+        async def settle():
+            return False
+
+        self.assertEqual(self._send(settle=settle), STATUS)
+        self.assertEqual(self.session.reads, 1)
 
 
 class RefusalReason(unittest.TestCase):

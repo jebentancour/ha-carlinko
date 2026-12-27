@@ -162,6 +162,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         accepted = self._accept(state)
         if accepted is state:
             self.async_set_updated_data(accepted)
+            self.client.notify_external_status(blob, "websocket")
 
     def _accept(self, state: dict[str, Any]) -> dict[str, Any]:
         """The new state if its odometer passes the freshness gate, otherwise the last values held."""
