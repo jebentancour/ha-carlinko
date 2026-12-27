@@ -405,7 +405,7 @@ class CarLinkoClient:
         if r23 != FW_LOCATION_APP_MODE:
             _LOGGER.debug("%s telemetry: not in app mode (23=%s); read stopped", _LABEL[source], r23)
             return PollResult.REJECTED
-        _LOGGER.debug("%s telemetry: 77=%s", _LABEL[source], r77)
+        _LOGGER.debug("%s telemetry", _LABEL[source])
         if not r77:
             return None
         try:
@@ -466,7 +466,7 @@ class CarLinkoClient:
 
     def _decode_status(self, blob: str, source: str, label: str) -> dict[str, Any] | None:
         """Decode a bare status blob (last-known firmware, no app gate); None if it shouldn't be trusted."""
-        _LOGGER.debug("%s: 77=%s", label, blob)
+        _LOGGER.debug("%s", label)
         try:
             raw = bytes.fromhex(blob)
         except ValueError:
