@@ -9,6 +9,7 @@ It brings your car into Home Assistant as a single device with live telemetry (b
 range, charging, doors, windows, tyres…) and remote controls (lock, A/C, windows, sunroof,
 seat heating…), so you can build dashboards, get notifications and automate your car
 alongside the rest of your home.
+See [Dashboards and automations](#dashboards-and-automations) for ready-made cards and ideas.
 
 [![Open your Home Assistant instance and open this repository in the Marketplace (HACS).](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=jebentancour&repository=ha-carlinko&category=integration)
 
@@ -54,6 +55,22 @@ alongside the rest of your home.
 - **Clear feedback** — when the car refuses a command, Home Assistant tells you why (a door
   is open, the vehicle is on…).
 - **Translations** — English and Spanish, including entity names and error messages.
+
+## Dashboards and automations
+
+### Dashboard cards
+
+[ha-carlinko-cards](https://github.com/NeillHerbst/ha-carlinko-cards) by
+[@NeillHerbst](https://github.com/NeillHerbst) is a community collection of dashboard cards that
+work with this integration, including trip estimates.
+
+### Automation ideas
+
+- Notify when charging completes or is interrupted (`Charging Status`).
+- Alert if the car is left unlocked or with a window open at night.
+- Pre-condition the cabin with the A/C before your morning commute.
+- Stop charging automatically when the battery reaches a target level.
+- Feed the charging power into the Energy dashboard.
 
 ## Requirements
 
@@ -240,14 +257,6 @@ unlocking the car for a minute, are no longer missed.
   range and step size of your model.
 - When the car goes offline (e.g. parked without signal), entities keep their last known
   values instead of becoming unavailable.
-
-### Automation ideas
-
-- Notify when charging completes or is interrupted (`Charging Status`).
-- Alert if the car is left unlocked or with a window open at night.
-- Pre-condition the cabin with the A/C before your morning commute.
-- Stop charging automatically when the battery reaches a target level.
-- Feed the charging power into the Energy dashboard.
 
 ## Known limitations
 
