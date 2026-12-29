@@ -254,7 +254,7 @@
       "lock": { "name": "Cerradura" }
     },
     "cover": {
-      "liftgate": { "name": "Portón Trasero" },
+      "liftgate": { "name": "Valija" },
       "sunroof": { "name": "Techo Solar" },
       "roof_sunshade": { "name": "Cortina de Techo" },
       "window_front_left": { "name": "Ventana Delantera Izquierda" },
@@ -297,7 +297,7 @@
     "refused_lock_vehicle_on": { "message": "El vehículo rechazó el comando: no se puede trabar ni destrabar con el vehículo encendido." },
     "refused_vehicle_moving": { "message": "El vehículo rechazó el comando: el vehículo está en movimiento." },
     "refused_hood_open": { "message": "El vehículo rechazó el comando: el capó está abierto." },
-    "refused_trunk_ajar": { "message": "El vehículo rechazó el comando: el portón trasero está entreabierto." },
+    "refused_trunk_ajar": { "message": "El vehículo rechazó el comando: la valija está entreabierta." },
     "refused_not_enrolled": { "message": "El vehículo rechazó el comando: este usuario no está registrado en el vehículo." },
     "refused_maintenance_mode": { "message": "El vehículo rechazó el comando: el modo mantenimiento está activo." },
     "refused_control_system_error": { "message": "El vehículo rechazó el comando: falla del sistema de control." },
@@ -308,7 +308,7 @@
     "refused_high_voltage_fault": { "message": "El vehículo rechazó el comando: falla del sistema de alto voltaje." },
     "refused_low_12v_battery": { "message": "El vehículo rechazó el comando: la batería de 12V está baja." },
     "refused_key_inside": { "message": "El vehículo rechazó el comando: la llave está dentro del vehículo." },
-    "refused_trunk_open": { "message": "El vehículo rechazó el comando: el portón trasero está abierto." },
+    "refused_trunk_open": { "message": "El vehículo rechazó el comando: la valija está abierta." },
     "refused_vin_mismatch": { "message": "El vehículo rechazó el comando: el VIN no coincide." },
     "refused_tbox_auth_failed": { "message": "El vehículo rechazó el comando: falló la autenticación del T-box." },
     "refused_not_in_park": { "message": "El vehículo rechazó el comando: el vehículo no está en Park." },
