@@ -266,6 +266,9 @@ unlocking the car for a minute, are no longer missed.
 - Bluetooth needs the car in range of a Home Assistant Bluetooth adapter or proxy, and the car
   accepts a single BLE client at a time — if the official app is connected, Home Assistant waits.
 - There's no per-window control (see above).
+- The *Charging* binary sensor shows that the cable is plugged in, so it stays on after charging
+  stops or completes. To know whether the car is charging, use *Charging Status* or the charging
+  power.
 - Only one active session per CarLinko account (see the setup tip).
 
 ## Security & privacy
