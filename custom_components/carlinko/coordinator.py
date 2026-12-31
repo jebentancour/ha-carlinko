@@ -183,6 +183,9 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             held = dict(self.data) if self.data else {}
             held["online"] = True
+            # The version comes from its own query, so it is good even when the status is held.
+            if state.get("fw_version"):
+                held["fw_version"] = state["fw_version"]
             return held
 
         if last_odometer:

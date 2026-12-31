@@ -159,6 +159,19 @@ class TestAdaptiveCoordinator(unittest.IsolatedAsyncioTestCase):
                             coordinator.update_interval, timedelta(seconds=seconds if adaptive else 75)
                         )
 
+    async def test_held_poll_still_updates_firmware_version(self):
+        coordinator = self.coordinator({})
+        poll = coordinator.client.poll_telemetry
+        poll.side_effect = [
+            reading(fw_version="1.0.0"),
+            reading(fw_version="1.0.1", odometer_km=0),
+            reading(fw_version=None, odometer_km=0),
+        ]
+        for version in ("1.0.0", "1.0.1", "1.0.1"):
+            coordinator.data = await coordinator._async_update_data()
+            self.assertEqual(coordinator.data["fw_version"], version)
+            self.assertEqual(coordinator.data["odometer_km"], 1000)
+
     async def test_recovery_after_held_polls(self):
         for fields, seconds in (({"ignition_on": True}, 30), ({"charging_status": "charging"}, 60), ({}, 300)):
             with self.subTest(fields=fields):
