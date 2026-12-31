@@ -48,7 +48,7 @@ STATUS_SECOND_BYTE = 0x00
 STATE_BLOB_MIN_LEN = 72
 # Reply lengths (opcode byte included) for the non-status exchanges.
 CONTROL_REPLY_LEN = 4  # 74 CMD SS code
-ENROL_REPLY_LEN = 3  # 78 01 code
+ENROL_REPLY_MIN_LEN = 3  # 78 01 code <...>: the code may be followed by more bytes
 QUERY_REPLY_MIN_LEN = 2  # 23/24 <...>: opcode plus at least one byte
 
 
@@ -89,13 +89,13 @@ def control_result_code(reply: bytes) -> int | None:
 
 
 def enrol_accepted(reply: bytes) -> bool:
-    """True for the ``78 01 00`` user-enroll acceptance."""
-    return reply == bytes((CMD_ENROL, 0x01, 0x00))
+    """True when the code (third byte) of a ``78 01 code <...>`` user-enroll reply is 0x00."""
+    return reply[:3] == bytes((CMD_ENROL, 0x01, 0x00))
 
 
 def is_enrol_ack(body: bytes, crc_ok: bool) -> bool:
-    """A user-enroll reply: good CRC and ``78 01 code`` (3 bytes)."""
-    return crc_ok and len(body) == ENROL_REPLY_LEN and body[0] == CMD_ENROL
+    """A user-enroll reply: good CRC and ``78 01 code``, optionally followed by more bytes."""
+    return crc_ok and len(body) >= ENROL_REPLY_MIN_LEN and body[0] == CMD_ENROL
 
 
 def is_query_reply(opcode: int, body: bytes, crc_ok: bool) -> bool:
@@ -356,7 +356,7 @@ class _Session:
     async def activate_key(self, activate_body: bytes, timeout: float = REPLY_TIMEOUT) -> bool:
         self._drain()
         await self._write(b"", activate_body)
-        # is_enrol_ack guarantees a good-CRC, 3-byte `78 01 code`; code 0x00 means enrolled.
+        # is_enrol_ack guarantees a good-CRC `78 01 code <...>`; code 0x00 means enrolled, 0x01 refused.
         body, _ok = await self._wait_for(CMD_ENROL, timeout, validate=is_enrol_ack)
         return enrol_accepted(body)
 

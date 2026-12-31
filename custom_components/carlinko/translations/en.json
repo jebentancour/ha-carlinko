@@ -298,7 +298,7 @@
     "refused_vehicle_moving": { "message": "The vehicle refused the command: the vehicle is moving." },
     "refused_hood_open": { "message": "The vehicle refused the command: the hood is open." },
     "refused_trunk_ajar": { "message": "The vehicle refused the command: the liftgate is ajar." },
-    "refused_not_enrolled": { "message": "The vehicle refused the command: this user is not enrolled in the vehicle." },
+    "refused_not_enrolled": { "message": "The vehicle refused the command: this user could not be enrolled in the vehicle." },
     "refused_maintenance_mode": { "message": "The vehicle refused the command: maintenance mode is active." },
     "refused_control_system_error": { "message": "The vehicle refused the command: control system fault." },
     "refused_firmware_updating": { "message": "The vehicle refused the command: the T-box firmware is updating." },

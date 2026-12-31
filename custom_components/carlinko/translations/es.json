@@ -298,7 +298,7 @@
     "refused_vehicle_moving": { "message": "El vehículo rechazó el comando: el vehículo está en movimiento." },
     "refused_hood_open": { "message": "El vehículo rechazó el comando: el capó está abierto." },
     "refused_trunk_ajar": { "message": "El vehículo rechazó el comando: la valija está entreabierta." },
-    "refused_not_enrolled": { "message": "El vehículo rechazó el comando: este usuario no está registrado en el vehículo." },
+    "refused_not_enrolled": { "message": "El vehículo rechazó el comando: no se pudo enrolar a este usuario en el vehículo." },
     "refused_maintenance_mode": { "message": "El vehículo rechazó el comando: el modo mantenimiento está activo." },
     "refused_control_system_error": { "message": "El vehículo rechazó el comando: falla del sistema de control." },
     "refused_firmware_updating": { "message": "El vehículo rechazó el comando: el firmware del T-box se está actualizando." },

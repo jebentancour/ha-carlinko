@@ -108,6 +108,13 @@ class ControlAndEnrolShape(unittest.TestCase):
         self.assertTrue(ble.is_enrol_ack(bytes.fromhex("780100"), True))
         self.assertFalse(ble.is_enrol_ack(bytes.fromhex("780100"), False))  # bad CRC
         self.assertFalse(ble.is_enrol_ack(bytes.fromhex("7801"), True))  # too short
+        self.assertTrue(ble.is_enrol_ack(bytes.fromhex("780101000000"), True))
+
+    def test_enrol_accepted(self):
+        for reply in ("780100", "780100000000"):
+            self.assertTrue(ble.enrol_accepted(bytes.fromhex(reply)), reply)
+        for reply in ("780101", "780101000000", "7801", ""):
+            self.assertFalse(ble.enrol_accepted(bytes.fromhex(reply)), reply)
 
     def test_query_reply(self):
         self.assertTrue(ble.is_query_reply(0x24, bytes.fromhex("2401"), True))
