@@ -299,6 +299,7 @@
     "refused_hood_open": { "message": "The vehicle refused the command: the hood is open." },
     "refused_trunk_ajar": { "message": "The vehicle refused the command: the liftgate is ajar." },
     "refused_not_enrolled": { "message": "The vehicle refused the command: this user could not be enrolled in the vehicle." },
+    "refused_owner_not_ready": { "message": "The vehicle has not recognised the owner account yet. Try the command again in a few seconds." },
     "refused_maintenance_mode": { "message": "The vehicle refused the command: maintenance mode is active." },
     "refused_control_system_error": { "message": "The vehicle refused the command: control system fault." },
     "refused_firmware_updating": { "message": "The vehicle refused the command: the T-box firmware is updating." },

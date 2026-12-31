@@ -197,8 +197,8 @@ class AdvertisementMaxAge(unittest.TestCase):
         self.assertEqual(ble.advertisement_max_age(30.0), 90)
 
 
-class SendControlOutcome(unittest.TestCase):
-    """Only a failure before the control is written may be resent over the cloud."""
+class _ControlCase(unittest.TestCase):
+    """async_send_control over a scripted session."""
 
     def setUp(self):
         from contextlib import asynccontextmanager
@@ -224,6 +224,10 @@ class SendControlOutcome(unittest.TestCase):
 
     def tearDown(self):
         ble._connect, ble.encrypt_control, ble.POST_CONTROL_DELAY = self._saved
+
+
+class SendControlOutcome(_ControlCase):
+    """Only a failure before the control is written may be resent over the cloud."""
 
     def _send(self, settle=None):
         return asyncio.run(ble.async_send_control(None, "addr", "sn", "VIN", "1", "740600", settle=settle))
@@ -277,6 +281,88 @@ class SendControlOutcome(unittest.TestCase):
 
         self.assertEqual(self._send(settle=settle), STATUS)
         self.assertEqual(self.session.reads, 1)
+
+
+class EnrolCommand(unittest.TestCase):
+    def test_layout(self):
+        seen = []
+        saved = ble._aes_ecb
+        ble._aes_ecb = lambda _key, data, decrypt=False: seen.append(data) or data
+        try:
+            body = ble.encrypt_activate_key("L" * 17, "12345", 67890, 0x11F0A101, rnd=bytes(8))
+        finally:
+            ble._aes_ecb = saved
+        plain = b"\x78\x01" + b"L" * 17 + b"\x00" + b"12345" + b"\x00" + b"67890" + bytes.fromhex("000011f0a101")
+        self.assertEqual(seen, [plain.ljust(48, b"\x00")])
+        self.assertEqual(body, b"\x66" + bytes(8) + seen[0])
+
+
+class EnrolRetry(_ControlCase):
+    """A not-enrolled control enrolls the user and is sent again, at most ENROL_ATTEMPTS times."""
+
+    def setUp(self):
+        super().setUp()
+        self._saved_enrol = (ble.encrypt_activate_key, ble.ENROL_RETRY_DELAY)
+        ble.encrypt_activate_key = lambda vin, owner_id, user_id, remaining: (vin, owner_id, user_id, remaining)
+        ble.ENROL_RETRY_DELAY = 0
+
+    def tearDown(self):
+        ble.encrypt_activate_key, ble.ENROL_RETRY_DELAY = self._saved_enrol
+        super().tearDown()
+
+    def _enrol(self, codes, acks, authorization=("7", 99)):
+        codes, acks, sent = list(codes), list(acks), []
+
+        class Session(_ScriptedSession):
+            async def send_control(self, _body):
+                sent.append("control")
+                return codes.pop(0), STATUS_BYTES
+
+            async def activate_key(self, body):
+                sent.append(body)
+                return acks.pop(0)
+
+        async def get_authorization():
+            return authorization
+
+        self.session = Session(None)
+        self.rejection = None
+        try:
+            result = asyncio.run(ble.async_send_control(None, "addr", "sn", "VIN", "1", "740600", get_authorization))
+        except ble.CarLinkoBleRejected as err:
+            self.rejection = err
+            result = err.code
+        return result, sent
+
+    def test_accepted_first_time(self):
+        enrol = ("VIN", "7", "1", 99)
+        self.assertEqual(self._enrol([0x44, 0], [True]), (STATUS, ["control", enrol, "control"]))
+
+    def test_refused_then_accepted(self):
+        enrol = ("VIN", "7", "1", 99)
+        self.assertEqual(
+            self._enrol([0x44, 0x44, 0], [False, True]),
+            (STATUS, ["control", enrol, "control", enrol, "control"]),
+        )
+
+    def test_refused_twice_gives_up(self):
+        result, sent = self._enrol([0x44, 0x44], [False, False])
+        self.assertEqual((result, len(sent)), (0x44, 4))
+
+    def test_owner_retries_control_without_enrol(self):
+        # The owner sentinel: no activate_key, the control is just resent, and it goes through.
+        self.assertEqual(
+            self._enrol([0x44, 0x00], [], authorization=ble.ENROL_OWNER),
+            (STATUS, ["control", "control"]),
+        )
+
+    def test_owner_still_refused_is_owner_not_ready(self):
+        result, sent = self._enrol([0x44, 0x44], [], authorization=ble.ENROL_OWNER)
+        self.assertEqual((result, sent), (0x44, ["control", "control"]))
+        self.assertEqual(self.rejection.reason, "owner_not_ready")
+
+    def test_no_authorization_does_not_enrol(self):
+        self.assertEqual(self._enrol([0x44], [], None), (0x44, ["control"]))
 
 
 class RefusalReason(unittest.TestCase):

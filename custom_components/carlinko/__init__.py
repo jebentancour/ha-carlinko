@@ -327,9 +327,9 @@ async def _setup_ble_transport(
 
     vehicle_id = entry.data[CONF_VEHICLE_ID]
 
-    async def _get_remaining() -> int | None:
-        # Authorization seconds left, fetched only if the car refuses with 0x44 (enrol needed).
-        return await client.auth_remaining(vehicle_id)
+    async def _get_authorization() -> tuple[str, int] | None:
+        # ownerId and authorization seconds left, fetched only if the car refuses with 0x44 (enrol needed).
+        return await client.enrol_authorization(vehicle_id)
 
     pause = {"until": 0.0}
 
@@ -345,7 +345,7 @@ async def _setup_ble_transport(
             try:
                 budget = {"connect_budget": ble.FALLBACK_CONNECT_BUDGET} if cloud_fallback else {}
                 result = await ble.async_send_control(
-                    hass, addr, device_sn, vin, user_id, opcode, _get_remaining,
+                    hass, addr, device_sn, vin, user_id, opcode, _get_authorization,
                     on_connected=_connected, settle=client._settle, **budget,
                 )
                 if coordinator.presence:

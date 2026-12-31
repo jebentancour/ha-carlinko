@@ -18,6 +18,8 @@ from .const import (
     CONTROL_RESULT_NOT_ENROLLED,
     CONTROL_RESULT_OK,
     CONTROL_RESULT_REASONS,
+    ENROL_ATTEMPTS,
+    ENROL_RETRY_DELAY,
     FW_LOCATION_APP_MODE,
     POST_CONTROL_DELAY,
     REPLY_TIMEOUT,
@@ -39,6 +41,11 @@ CMD_FW_LOCATION = 0x23
 CMD_FW_VERSION = 0x24
 CMD_CONTROL = 0x74
 CMD_ENROL = 0x78
+
+# Returned by the enrol-authorization callback for the owner account (the userId equal to the ownerId).
+# The car recognises the owner through the owner push it gets on each connection, not a BLE
+# sub-permission, so no 7801 is sent: on a 0x44 the control is simply retried while that push lands.
+ENROL_OWNER = object()
 
 AES_KEY = bytes.fromhex("A0F47CB6677BE6A3")
 
@@ -135,9 +142,9 @@ class CarLinkoBleConnectFailed(CarLinkoBleUnavailable):
 class CarLinkoControlRejected(Exception):
     """The car received a control but refused it; ``code`` is the result byte, ``reason`` its key."""
 
-    def __init__(self, code: int | None) -> None:
+    def __init__(self, code: int | None, reason: str | None = None) -> None:
         self.code = code
-        self.reason = None if code is None else CONTROL_RESULT_REASONS.get(code)
+        self.reason = reason or (None if code is None else CONTROL_RESULT_REASONS.get(code))
         super().__init__(f"car refused control (code={code_hex(code)}): {self.reason or 'unknown reason'}")
 
 
@@ -208,14 +215,23 @@ def encrypt_control(opcode: str, vin: str, user_id: str | int, rnd: bytes | None
     return b"\x66" + rnd + _aes_ecb(AES_KEY + rnd, pt)
 
 
-def encrypt_activate_key(vin: str, user_id: str | int, remaining: int, rnd: bytes | None = None) -> bytes:
-    """Build the user-enroll command (``remaining`` = authorization seconds left; enrolment persists)."""
+def encrypt_activate_key(
+    vin: str, owner_id: str | int, user_id: str | int, remaining: int, rnd: bytes | None = None
+) -> bytes:
+    """Build the user-enroll command (enrolment persists).
+
+    Layout: ``78 01 | VIN | 00 | ownerId | 00 | userId | 00 00 | remaining:u32``, where ``owner_id`` is
+    the vehicle's owner account and ``remaining`` the authorization seconds left.
+    """
     rnd = rnd or os.urandom(8)
     pt = (
         bytes.fromhex("7801")
         + vin.encode()
-        + str(user_id).encode()
         + b"\x00"
+        + str(owner_id).encode()
+        + b"\x00"
+        + str(user_id).encode()
+        + b"\x00\x00"
         + int(remaining).to_bytes(4, "big")
     )
     pt += b"\x00" * (-len(pt) % 16)
@@ -469,15 +485,17 @@ async def async_send_control(
     vin: str,
     user_id: str | int,
     opcode: str,
-    get_remaining: Callable[[], Awaitable[int | None]] | None = None,
+    get_authorization: Callable[[], Awaitable[tuple[str, int] | object | None]] | None = None,
     connect_budget: float = _CONNECT_BUDGET,
     on_connected: Callable[[], None] | None = None,
     settle: Callable[[], Awaitable[bool]] | None = None,
 ) -> str | None:
     """One sporadic control: connect, send, enrol if needed, read result, close.
 
-    On a not-enrolled reply the userId is enrolled (seconds from ``get_remaining``) and the control
-    retried once. Returns the follow-up status hex (or None if it didn't arrive — the control still
+    On a not-enrolled reply the userId is enrolled (ownerId and seconds from ``get_authorization``) and
+    the control retried, up to ``ENROL_ATTEMPTS`` times; for the owner (``ENROL_OWNER``) the control is
+    retried without enrolling, and a still-refused owner raises with the ``owner_not_ready`` reason.
+    Returns the follow-up status hex (or None if it didn't arrive — the control still
     succeeded). A failure before the control is written raises :class:`CarLinkoBleUnavailable` (safe
     to send over the cloud); after it, :class:`CarLinkoControlNoReply`. A refusal raises
     :class:`CarLinkoBleRejected`.
@@ -494,16 +512,37 @@ async def async_send_control(
             code, status = await session.send_control(control)
             _LOGGER.debug("BLE control %s: car ack code=%s", opcode, code_hex(code))
 
-            if code == CONTROL_RESULT_NOT_ENROLLED and get_remaining is not None:
-                remaining = await get_remaining()
-                _LOGGER.debug("BLE control %s: not enrolled, enrolling (remaining=%s)", opcode, remaining)
-                if remaining is not None and await session.activate_key(
-                    encrypt_activate_key(vin, user_id, remaining)
-                ):
+            owner_path = False
+            for attempt in range(1, ENROL_ATTEMPTS + 1):
+                if code != CONTROL_RESULT_NOT_ENROLLED or get_authorization is None:
+                    break
+                authorization = await get_authorization()
+                if authorization is None:
+                    _LOGGER.debug("BLE control %s: not enrolled and no authorization available", opcode)
+                    break
+                if authorization is ENROL_OWNER:
+                    owner_path = True
+                    _LOGGER.debug("BLE control %s: owner not recognised yet (attempt %d); retrying", opcode, attempt)
+                    if attempt == ENROL_ATTEMPTS:
+                        break
+                    await asyncio.sleep(ENROL_RETRY_DELAY)
                     code, status = await session.send_control(control)
-                    _LOGGER.debug("BLE control %s: car ack after enrol code=%s", opcode, code_hex(code))
+                    continue
+                owner_id, remaining = authorization
+                _LOGGER.debug(
+                    "BLE control %s: not enrolled, enrolling (attempt %d, remaining=%s)", opcode, attempt, remaining
+                )
+                if not await session.activate_key(encrypt_activate_key(vin, owner_id, user_id, remaining)):
+                    _LOGGER.debug("BLE control %s: enrol refused", opcode)
+                    if attempt == ENROL_ATTEMPTS:
+                        break
+                    await asyncio.sleep(ENROL_RETRY_DELAY)
+                code, status = await session.send_control(control)
+                _LOGGER.debug("BLE control %s: car ack after enrol code=%s", opcode, code_hex(code))
 
             if code != CONTROL_RESULT_OK:
+                if owner_path and code == CONTROL_RESULT_NOT_ENROLLED:
+                    raise CarLinkoBleRejected(code, "owner_not_ready")
                 raise CarLinkoBleRejected(code)
 
             if status is not None:

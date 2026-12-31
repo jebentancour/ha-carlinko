@@ -138,6 +138,10 @@ CMD_AC_OFF = "741000"
 CONTROL_RESULT_OK = 0x00
 CONTROL_RESULT_NOT_ENROLLED = 0x44
 
+# User-enroll commands sent for one control, and the wait before trying again after a refused one.
+ENROL_ATTEMPTS = 2
+ENROL_RETRY_DELAY = 7
+
 # Refusal reason per result byte, as the suffix of the `refused_<reason>` exception translation key.
 # A code not listed here is reported through `refused_unknown` with its hex value.
 CONTROL_RESULT_REASONS: dict[int, str] = {

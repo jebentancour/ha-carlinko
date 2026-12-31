@@ -25,6 +25,7 @@ import aiohttp
 from homeassistant.exceptions import HomeAssistantError
 
 from .ble import (
+    ENROL_OWNER,
     CarLinkoBleError,
     CarLinkoBleUnavailable,
     CarLinkoControlNoReply,
@@ -58,6 +59,8 @@ from .const import (
     CONTROL_RESULT_OK,
     DEFAULT_TRANSPORT_MODE,
     DOMAIN,
+    ENROL_ATTEMPTS,
+    ENROL_RETRY_DELAY,
     FW_LOCATION_APP_MODE,
     POST_CONTROL_DELAY,
     TRANSPORT_BLE,
@@ -73,9 +76,6 @@ _LABEL = {"ble": "BLE", "cloud": "Cloud", "websocket": "WebSocket"}
 
 # How long a status blob read back right after a control stays usable for the follow-up poll.
 _FRESH_BLOB_TTL = 20.0
-
-# Authorization sentinel used for enrol when the account has no expiry window (owner accounts).
-AUTH_OWNER = 0xFFFFFFFF
 
 
 class PollResult(Enum):
@@ -224,9 +224,9 @@ class CarLinkoClient:
         """Post a control over the cloud, then read state back so the next poll reflects the action.
 
         The HTTP code only confirms delivery; the car's own result comes back in the reply, like the
-        BLE ACK. On a not-enrolled reply the userId is enrolled and the control retried once. Unlike
-        BLE (where the car pushes a status update on its own), the cloud sends nothing further, so we
-        wait for the car to actuate and read the status explicitly.
+        BLE ACK. On a not-enrolled reply the userId is enrolled and the control retried, up to
+        ``ENROL_ATTEMPTS`` times. Unlike BLE (where the car pushes a status update on its own), the
+        cloud sends nothing further, so we wait for the car to actuate and read the status explicitly.
         """
         if not (self._vin and self._user_id):
             raise CarLinkoConnectionError("cloud control unavailable: missing VIN/userId")
@@ -234,18 +234,40 @@ class CarLinkoClient:
         code = await self._cloud_post_control(vehicle_id, device_sn, control, timeout)
         _LOGGER.debug("Cloud control %s: car ack code=%s", opcode, code_hex(code))
 
-        if code == CONTROL_RESULT_NOT_ENROLLED:
-            remaining = await self.auth_remaining(vehicle_id)
-            _LOGGER.debug("Cloud control %s: not enrolled, enrolling (remaining=%s)", opcode, remaining)
-            if remaining is not None:
-                enrol = encrypt_activate_key(self._vin, self._user_id, remaining)
-                if enrol_accepted(await self._cloud_post(vehicle_id, device_sn, enrol, timeout)):
-                    code = await self._cloud_post_control(vehicle_id, device_sn, control, timeout)
-                    _LOGGER.debug("Cloud control %s: car ack after enrol code=%s", opcode, code_hex(code))
+        owner_path = False
+        for attempt in range(1, ENROL_ATTEMPTS + 1):
+            if code != CONTROL_RESULT_NOT_ENROLLED:
+                break
+            authorization = await self.enrol_authorization(vehicle_id)
+            if authorization is None:
+                _LOGGER.debug("Cloud control %s: not enrolled and no authorization available", opcode)
+                break
+            if authorization is ENROL_OWNER:
+                owner_path = True
+                _LOGGER.debug("Cloud control %s: owner not recognised yet (attempt %d); retrying", opcode, attempt)
+                if attempt == ENROL_ATTEMPTS:
+                    break
+                await asyncio.sleep(ENROL_RETRY_DELAY)
+                code = await self._cloud_post_control(vehicle_id, device_sn, control, timeout)
+                continue
+            owner_id, remaining = authorization
+            _LOGGER.debug(
+                "Cloud control %s: not enrolled, enrolling (attempt %d, remaining=%s)", opcode, attempt, remaining
+            )
+            enrol = encrypt_activate_key(self._vin, owner_id, self._user_id, remaining)
+            if not enrol_accepted(await self._cloud_post(vehicle_id, device_sn, enrol, timeout)):
+                _LOGGER.debug("Cloud control %s: enrol refused", opcode)
+                if attempt == ENROL_ATTEMPTS:
+                    break
+                await asyncio.sleep(ENROL_RETRY_DELAY)
+            code = await self._cloud_post_control(vehicle_id, device_sn, control, timeout)
+            _LOGGER.debug("Cloud control %s: car ack after enrol code=%s", opcode, code_hex(code))
 
         if code is None:
             raise CarLinkoControlNoReply(f"cloud control {opcode} delivered but not confirmed by the car")
         if code != CONTROL_RESULT_OK:
+            if owner_path and code == CONTROL_RESULT_NOT_ENROLLED:
+                raise CarLinkoControlRejected(code, "owner_not_ready")
             raise CarLinkoControlRejected(code)
         _LOGGER.debug("Cloud control %s: executed; waiting for follow-up status", opcode)
         if await self._settle():  # a WebSocket push delivered the new state during the wait
@@ -392,12 +414,16 @@ class CarLinkoClient:
         )
         return self._control_config
 
-    async def auth_remaining(self, vehicle_id: str) -> int | None:
-        """Authorization seconds for the user-enroll command, from ``/user/vehicle``.
+    async def enrol_authorization(self, vehicle_id: str) -> tuple[str, int] | object | None:
+        """The vehicle's ownerId and the authorization seconds for the user-enroll command.
 
-        An owner account has no expiry window and uses the infinite sentinel; a shared account uses the
-        seconds its master granted (``endTime - now``, UTC). Returns None if it can't be fetched or
-        parsed; an already-enrolled userId still controls fine, since enrolment persists in the car.
+        Both come from ``/user/vehicle``. The user-enroll (``7801``) command is the shared-account path
+        only: the car recognises the owner (the userId equal to the ownerId) through the owner push it
+        receives on each connection, not through a BLE sub-permission, so the owner is never enrolled.
+        Returns :data:`~.ble.ENROL_OWNER` for the owner, None when the authorization can't be fetched or
+        parsed, and ``(ownerId, seconds)`` for a shared account (the seconds its master granted,
+        ``endTime - now``, UTC). An already-enrolled userId still controls fine, since enrolment
+        persists in the car.
         """
         try:
             data = await self._cloud.signed_get("/user/vehicle")
@@ -408,8 +434,9 @@ class CarLinkoClient:
         vehicle = next((v for v in items if str(v.get("vehicleId")) == str(vehicle_id)), None)
         if vehicle is None:
             return None
-        if vehicle.get("owner"):
-            return AUTH_OWNER
+        owner_id = str(vehicle.get("ownerId") or "")
+        if vehicle.get("owner") or (owner_id and owner_id == str(self._user_id)):
+            return ENROL_OWNER
         end_time = vehicle.get("endTime")
         if not end_time:
             return None
@@ -418,7 +445,7 @@ class CarLinkoClient:
         except (ValueError, TypeError):
             return None
         seconds = int((end - datetime.now(UTC)).total_seconds())
-        return min(AUTH_OWNER, max(0, seconds))
+        return owner_id, max(0, seconds)
 
     # ---- telemetry read: 23 (fw location / app mode) -> 24 (fw version) -> 77 (status) ----
 
