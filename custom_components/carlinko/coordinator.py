@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
     MIN_SCAN_INTERVAL,
 )
+from .cover_transitions import CoverTransitions
 from .polling import AdaptivePolling
 from .presence import VehiclePresence
 from .ws_monitor import WebSocketMonitor
@@ -67,6 +68,14 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=interval),
+        )
+        # Kept out of self.data, which held and offline readings copy.
+        self.cover_transitions = CoverTransitions(
+            hass,
+            self.async_update_listeners,
+            lambda: entry.async_create_background_task(
+                hass, self.async_request_refresh(), f"{DOMAIN} cover refresh"
+            ),
         )
 
     async def async_request_presence_refresh(self, departure: bool = False) -> None:
@@ -194,6 +203,7 @@ class CarLinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state["online"] = True
         state["data_source"] = state.get("source")
         state["last_reading"] = dt_util.utcnow()
+        self.cover_transitions.async_confirm(state)
         if self.polling:
             self.update_interval = timedelta(seconds=self.polling.accepted(state, now))
         return state

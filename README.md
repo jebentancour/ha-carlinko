@@ -252,6 +252,15 @@ unlocking the car for a minute, are no longer missed.
   read-only sensor per window.
 - **Vent and tilt:** windows and sunroof report position 0 when closed, 10 when vented or
   tilted, and 100 when open. Setting a position from 1 to 50 vents (or tilts), above 50 opens.
+- **Opening and closing:** the liftgate, sunroof, roof sunshade and windows show `opening` or
+  `closing` only for commands sent from Home Assistant, because the car doesn't report movement.
+  With the physical buttons they go straight from one state to the other, as before. The movement
+  ends when a reading shows the requested position. After 60 seconds without one, the cover
+  returns to its last known state and the car is read again.
+
+  > **Check your automations:** a state trigger with `from: closed` and `to: open` may stop firing,
+  > because the cover now goes through `opening`. Use `from: [closed, opening]`, and
+  > `from: [open, closing]` for `to: closed`.
 - **A/C:** the `climate` entity offers *Off*, *Auto*, and — where the car supports them —
   *Heat* and *Cool*, which trigger Quick Heat and Quick Cool. Target temperature follows the
   range and step size of your model.

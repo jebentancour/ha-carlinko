@@ -166,6 +166,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    entry.async_on_unload(coordinator.cover_transitions.async_cancel)
     if coordinator.presence is not None:
         coordinator.presence.async_start()
         entry.async_on_unload(coordinator.presence.async_stop)

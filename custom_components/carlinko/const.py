@@ -48,6 +48,9 @@ CONTROL_ACK_TIMEOUT = 20
 # Wait after a control before reading state back, so slow actuators (windows, sunroof) have finished.
 POST_CONTROL_DELAY = 10
 
+# Longest a cover shows as opening / closing without a reading that confirms it got there.
+COVER_TRANSITION_TIMEOUT = 60
+
 # Show the four windows as a single cover instead of one per window.
 CONF_COMBINE_WINDOWS = "combine_windows"
 DEFAULT_COMBINE_WINDOWS = False
