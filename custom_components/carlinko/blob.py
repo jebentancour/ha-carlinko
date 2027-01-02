@@ -129,8 +129,8 @@ def decode_blob(hexstr: str, control_config: VehicleControlConfig | None = None)
         return None if x in cfg.tire_pressure_invalid else round(x * cfg.tpms_scale * 0.145, 1)
 
     def _tyre_temp(x: int) -> int | None:
-        # Truncated, not rounded.
-        return None if x in cfg.tire_temp_invalid else int(x * 0.65 - 40)
+        # Truncated, not rounded, like the app.
+        return None if x in cfg.tire_temp_invalid else int(x * cfg.tire_temp_scale - cfg.tire_temp_offset)
 
     def _charging_remaining(x: int) -> int | None:
         return None if x in cfg.charging_remaining_invalid else x

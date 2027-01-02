@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_TPMS_SCALE = 1.373
+# vehicleControlConfig.tireTempFormula is linear, `data * scale - offset`; the `* scale` is
+# optional (some cars send just `data - offset`). These are the values for a missing key.
+DEFAULT_TIRE_TEMP_SCALE = 0.65
+DEFAULT_TIRE_TEMP_OFFSET = 40.0
 DEFAULT_TIRE_INVALID: frozenset[int] = frozenset({0xFF})
 DEFAULT_CHARGING_REMAINING_INVALID: frozenset[int] = frozenset({0x3FE, 0x3FF, 0x7FE, 0x7FF})
 
@@ -77,6 +81,8 @@ class VehicleControlConfig:
 
     tpms_type: int = TPMS_DIRECT
     tpms_scale: float = DEFAULT_TPMS_SCALE
+    tire_temp_scale: float = DEFAULT_TIRE_TEMP_SCALE
+    tire_temp_offset: float = DEFAULT_TIRE_TEMP_OFFSET
     tire_pressure_invalid: frozenset[int] = DEFAULT_TIRE_INVALID
     tire_temp_invalid: frozenset[int] = DEFAULT_TIRE_INVALID
     charging_remaining_invalid: frozenset[int] = DEFAULT_CHARGING_REMAINING_INVALID
@@ -122,6 +128,17 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
     formula = str(cfg.get("appKpaFormula") or cfg.get("webTirePressureFormula") or "")
     m = re.search(r"data\s*\*\s*([0-9]*\.?[0-9]+)", formula)
     tpms_scale = float(m.group(1)) if m else DEFAULT_TPMS_SCALE
+
+    temp_formula = str(cfg.get("tireTempFormula") or "")
+    tm = re.search(r"data\s*(?:\*\s*([0-9]*\.?[0-9]+))?\s*-\s*([0-9]*\.?[0-9]+)", temp_formula)
+    if tm:
+        # `data - offset` with no `* scale` means a scale of 1; only a missing/unparseable
+        # formula falls back to the E5's factory scale/offset.
+        tire_temp_scale = float(tm.group(1)) if tm.group(1) else 1.0
+        tire_temp_offset = float(tm.group(2))
+    else:
+        tire_temp_scale = DEFAULT_TIRE_TEMP_SCALE
+        tire_temp_offset = DEFAULT_TIRE_TEMP_OFFSET
 
     try:
         tpms_type = int(cfg.get("tirePressureType") or TPMS_DIRECT)
@@ -169,6 +186,8 @@ def parse_vehicle_control_config(raw: Any) -> VehicleControlConfig:
     return VehicleControlConfig(
         tpms_type=tpms_type,
         tpms_scale=tpms_scale,
+        tire_temp_scale=tire_temp_scale,
+        tire_temp_offset=tire_temp_offset,
         tire_pressure_invalid=tire_pressure_invalid,
         tire_temp_invalid=tire_temp_invalid,
         charging_remaining_invalid=charging_remaining_invalid,

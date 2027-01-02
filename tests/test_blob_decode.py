@@ -101,6 +101,21 @@ class BlobDecode(unittest.TestCase):
         self.assertEqual(scaled["tyre_psi"][0], round(raw * 2.0 * 0.145, 1))
         self.assertNotEqual(scaled["tyre_psi"][0], self.d["tyre_psi"][0])
 
+    def test_tire_temp_formula_applies(self):
+        raw = bytes.fromhex(STATUS)[48]
+        # Every tireTempFormula the template allows, plus a missing key (E5 default 0.65/40).
+        cases = {
+            "℃：data - 40": raw - 40,
+            "℃：data * 0.65 - 40": int(raw * 0.65 - 40),
+            "℃：data - 60": raw - 60,
+        }
+        for formula, expected in cases.items():
+            cfg = capabilities.parse_vehicle_control_config({"tireTempFormula": formula})
+            self.assertEqual(blob.decode_blob(STATUS, cfg)["tyre_temp_c"][0], expected, formula)
+        # No formula: the factory scale/offset, same as the hardcoded value before this change.
+        default = capabilities.parse_vehicle_control_config({})
+        self.assertEqual(blob.decode_blob(STATUS, default)["tyre_temp_c"][0], int(raw * 0.65 - 40))
+
 
 class TyreState(unittest.TestCase):
     TAIL = "0000" + "01020400" + "07" * 3
@@ -273,6 +288,22 @@ class Capabilities(unittest.TestCase):
         self.assertIn("has_fuel_consumption", flat)
         self.assertFalse(flat["control_engine"])
 
+    def test_tire_temp_formula_parsed_to_scale_and_offset(self):
+        def so(formula):
+            c = capabilities.parse_vehicle_control_config({"tireTempFormula": formula})
+            return c.tire_temp_scale, c.tire_temp_offset
+
+        self.assertEqual(so("℃：data * 0.65 - 40"), (0.65, 40.0))
+        # No `* scale`: scale is 1, not the default.
+        self.assertEqual(so("℃：data - 40"), (1.0, 40.0))
+        self.assertEqual(so("℃：data - 60"), (1.0, 60.0))
+        # Missing / unparseable: the E5's factory scale/offset.
+        default = capabilities.parse_vehicle_control_config({})
+        self.assertEqual(
+            (default.tire_temp_scale, default.tire_temp_offset),
+            (capabilities.DEFAULT_TIRE_TEMP_SCALE, capabilities.DEFAULT_TIRE_TEMP_OFFSET),
+        )
+        self.assertEqual(so("garbage"), (capabilities.DEFAULT_TIRE_TEMP_SCALE, capabilities.DEFAULT_TIRE_TEMP_OFFSET))
 
 
 class Models(unittest.TestCase):
